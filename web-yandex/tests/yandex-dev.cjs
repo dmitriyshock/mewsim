@@ -10,6 +10,7 @@ const dep=n=>require(require.resolve(n,{paths:[process.env.BROWSER_DEPS||__dirna
   const target=process.env.YANDEX_DEV_URL||'https://localhost:8080/';
   assert.match(target,/^https:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//);
   await page.goto(target+'?sdk=1',{waitUntil:'networkidle0'});
+  await page.waitForSelector('#adopt');
   const info=await page.evaluate(()=>({status:typeof window.YaGames, ready:!!document.querySelector('#pet-name')?.textContent, modal:document.querySelector('dialog')?.open}));
   console.log(info,errors);
   assert.equal(info.status,'object');assert.equal(info.ready,true);
@@ -17,9 +18,10 @@ const dep=n=>require(require.resolve(n,{paths:[process.env.BROWSER_DEPS||__dirna
   await page.click('#adopt');
   await page.waitForFunction(()=>!document.querySelector('#modal').open);
   await page.click('#currency');
+  await page.waitForFunction(()=>document.querySelectorAll('#panel>button').length===2, {timeout:14000});
   const options=await page.$$eval('#panel>button',b=>b.map(x=>x.textContent));
   assert.equal(options.length,2);
-  console.log('Official SDK dev mode initialized; SDK offered rewarded ad:',options[0]);
+  console.log('Official SDK dev mode initialized; SDK offered rewarded ad:',options.at(-1));
   await page.click('#panel>button:last-of-type');
   await page.waitForSelector('.webgames-adv-cross:not(.webgames-adv-timer)');
   assert.equal(await page.$eval('#modal',e=>e.open),false);

@@ -4,7 +4,7 @@ function loadSDK(doc){
   if(script)return script;
   script=new Promise(resolve=>{
     const tag=doc.createElement('script');
-    const cancel=setTimeout(()=>done(false),4500);
+    const cancel=setTimeout(()=>done(false),7000);
     function done(ok){clearTimeout(cancel);tag.onload=null;tag.onerror=null;resolve(ok)}
     tag.src='/sdk.js';
     tag.onload=()=>done(true);tag.onerror=()=>done(false);
@@ -20,7 +20,7 @@ export async function connect(w=window,{standalone=false}={}){
   if(!w.YaGames?.init)return null;
   let timeout;
   try {
-    return await Promise.race([w.YaGames.init(),new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),4500)})]);
+    return await Promise.race([w.YaGames.init(),new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),7000)})]);
   }catch{return null}finally{clearTimeout(timeout)}
 }
 export function platform(sdk,{pause,resume,changed},timeLimit=120000){

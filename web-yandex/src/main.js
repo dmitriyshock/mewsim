@@ -35,7 +35,7 @@ const ARR={
  msg:{adopted:'I’m settling in!',trained:'Lessons done! 20 coins and a gem.',bought:'Added to your inventory.',owned:'Already owned.',notEnough:'Not enough coins or gems.',gardenLocked:'The garden is still locked.',gardenOpen:'The garden is open!',prizeLocked:'Earn it in a minigame or unlock it with gems.',bagFull:'Too many supplies.',needItem:'Buy the item in the shop first.',needShampoo:'A bath requires shampoo.',needBrush:'A brush is needed.',needSpray:'Flea spray is needed.',needScratch:'Unlock the scratching post in Aquaphone.',needBird:'Put a parrot cage in the garden.',needMirror:'Unlock the mirror in Cookies.',needLitter:'More litter is needed.',wcLocked:'Finish 5 litter lessons first.',needRescue:'Tap the cat to help.',unknown:'Action unavailable.',unavailable:'Not available right now.',served:'The bowl is ready. Call your cat.',placed:'Placed.',played:'The cat likes its toy.',medicine:'Your cat is feeling better.',bowlBusy:'There is already something in the bowl.',emptyFood:'The food bowl is empty.',emptyWater:'The water bowl is empty.',ate:'Nothing left in the bowl!',petted:'Purr.',bathed:'Squeaky clean.',brushed:'So soft!',sprayed:'No fleas now.',nap:'The kitten is falling asleep.',littered:'Lesson learned.',pondDrink:'Your cat drank pond water.',berry:'Your cat ate some berries.',bird:'The parrot put up a fuss!',groom:'A moment at the mirror.',sofa:'The cat is on the sofa.',rescued:'Your cat is up and about again.',claimed:'Daily gift received.',already:'Already claimed today.',coma:'Your cat needs urgent care.',accident:'The cat didn’t make it to the litter box.',ill:'The kitten is ill. Check the medicine cabinet.',fleas:'Fleas! Try the spray.',ateAlone:'The kitten ate on its own.',drankAlone:'The kitten drank on its own.',plantDown:'The plant pot tipped over.',wcDrink:'The cat drank from the toilet.',fridgeRaid:'The cat took food from the fridge.',repaired:'The scratches are gone.',scratched:'The cat scratched the furniture.',wantsPets:'The cat wants your attention.'}
  }
 };
-let lang='ru',tr=ARR.ru,api=null,controller=null,lastView='',tab='food',arcadePick='match',viewArgs={},feedback='',toastUntil=0,liveSave=false,audio=null,lastRender=0,catMoveAt=Date.now(),drag=null,ignoreClick=0,brushMode=false,brushing=null;
+let lang='ru',tr=ARR.ru,api=null,controller=null,lastView='',tab='food',arcadePick='match',viewArgs={},feedback='',toastUntil=0,liveSave=false,audio=null,lastRender=0,catMoveAt=Date.now(),drag=null,ignoreClick=0,brushMode=false,sdkAvailable=false,sdkPending=false,lastSdkCheck=0;
 const el=(tag,val,cls)=>{const n=document.createElement(tag);if(val!=null)n.textContent=val;if(cls)n.className=cls;return n};
 const btn=(label,fn,cls)=>{const n=el('button',label,cls);n.type='button';n.onclick=fn;return n};
 const group=(children,cls='row')=>{const n=el('div',null,cls);n.append(...children);return n};
@@ -311,8 +311,22 @@ function drawModal(view,args){
   case 'confirm':mBase(tr.settings);panel.append(el('p',args.text),group([btn(tr.confirm,args.task),btn(tr.cancel,()=>open('settings'))]));break;
  }
 }
+function attachSdk(sdk){
+ api?.dispose();api=platform(sdk,{pause,resume,changed:render});sdkAvailable=!!sdk;
+ currentLang();
+}
+async function recoverSdk(now){
+ if(sdkAvailable||sdkPending||!window.YaGames?.init||now-lastSdkCheck<4000||api?.busy)return;
+ lastSdkCheck=now;sdkPending=true;
+ try{
+  const sdk=await connect();
+  if(sdk){
+   attachSdk(sdk);api.ready();render();if(modal.open)reviveDialog();sync();
+  }
+ }finally{sdkPending=false;}
+}
 function loop(){
- const now=Date.now();
+ const now=Date.now();void recoverSdk(now);
  if(!globalPaused()&&state.profile){
   const event=simulate(state,now);
   if(event){flash(event,true);save();
@@ -372,5 +386,4 @@ function init(){
  changed();if(!state.profile)open('adopt');setInterval(loop,250);api?.ready();sync();
 }
 const sdk=await connect();
-api=platform(sdk,{pause,resume,changed:render});
-currentLang();init();
+attachSdk(sdk);init();
