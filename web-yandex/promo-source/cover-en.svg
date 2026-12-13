@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="470" viewBox="0 0 800 470">
+<defs><linearGradient id="magic" x2="1" y2="1"><stop stop-color="#1b2645"/><stop offset="1" stop-color="#825a7b"/></linearGradient><radialGradient id="dawn"><stop stop-color="#f8ce9a" stop-opacity=".65"/><stop offset="1" stop-color="#f8ce9a" stop-opacity="0"/></radialGradient></defs>
+<rect width="800" height="470" fill="url(#magic)"/><circle cx="595" cy="214" r="220" fill="url(#dawn)"/>
+<path d="M470 339V169a113 113 0 0 1 226 0v170Z" fill="#545377" stroke="#dc9b95" stroke-width="8"/><path d="M588 57v290M472 210h224" stroke="#c98286" stroke-width="6" fill="none"/>
+<circle cx="640" cy="127" r="26" fill="#ffe2a0"/>
+<path d="M648 73v12m-6-6h12m50 106v19m-10-10h20m-210-68v22m-11-11h22" stroke="#ffe0a2" stroke-width="2" opacity=".8"/>
+<path d="M0 400 800 347v123H0Z" fill="#31444f"/><ellipse cx="596" cy="413" rx="162" ry="31" fill="#a37b86"/>
+<path d="M732 368q50-24 39-77-16 5-27 21 3-29-28-40-2 43 23 48-31-12-47 10 16 26 40 15l-6 28" fill="#79aa99"/>
+<svg xmlns="http://www.w3.org/2000/svg" x="403" y="106" width="370" height="320" style="--fur-a:#ffd28a;--fur-b:#c77757;--stripe:#95565b" viewBox="0 0 360 310" focusable="false" aria-hidden="true">
+     <defs>
+      <linearGradient id="fur2" x1="0" x2=".8" y1="0" y2="1"><stop stop-color="var(--fur-a)"/><stop offset="1" stop-color="var(--fur-b)"/></linearGradient>
+      <linearGradient id="muzzle2" x1="0" x2=".4" y1="0" y2="1"><stop stop-color="#fff5df"/><stop offset="1" stop-color="#f0c48c"/></linearGradient>
+      <radialGradient id="shadow2"><stop stop-color="#261d31" stop-opacity=".6"/><stop offset="1" stop-color="#261d31" stop-opacity="0"/></radialGradient>
+     </defs>
+     <ellipse cx="187" cy="279" rx="151" ry="24" fill="url(#shadow2)"/>
+     <path class="tail" d="M253 242c58 4 92-27 79-62-8-22-35-20-45-3 15-6 28 8 21 21-7 12-29 17-52 10" fill="var(--fur-b)" stroke="#33253c" stroke-width="5" stroke-linejoin="round"/>
+     <path d="M104 228c4-48 38-79 90-74 54 4 79 42 73 83-6 42-45 44-89 43-59-1-77-16-74-52Z" fill="url(#fur2)" stroke="#33253c" stroke-width="5"/>
+     <ellipse cx="184" cy="238" rx="53" ry="40" fill="url(#muzzle2)"/>
+     <path d="m93 114-12-52c-4-17 1-27 16-21l45 25q35-9 68 1l41-24c15-6 22 3 19 18l-11 55c25 15 34 39 27 58-10 29-51 49-107 49-58 0-97-15-110-43-10-23-1-48 24-66Z" fill="url(#fur2)" stroke="#33253c" stroke-width="5" stroke-linejoin="round"/>
+     <path d="m97 58 26 15-20 21Zm157 0-23 14 19 20Z" fill="#ec9a9f"/>
+     <path d="M145 73q7 12 6 25m24-29v24m24-22q-5 10-4 23m-97 28 20 9m-29 10 20 5m144-21-19 8m28 10-19 6M268 232l-18 7m-135-5 15 7" fill="none" stroke="var(--stripe)" stroke-width="6" stroke-linecap="round" opacity=".8"/>
+     <path d="M83 171c16-25 43-12 94 0 45-16 82-23 99 0-12 27-44 39-98 39-50 0-85-12-95-39Z" fill="url(#muzzle2)"/>
+     <g class="open-eyes"><ellipse cx="136" cy="140" rx="11" ry="14" fill="#31273c"/><ellipse cx="217" cy="140" rx="11" ry="14" fill="#31273c"/><circle cx="139" cy="135" r="3" fill="#fff"/><circle cx="220" cy="135" r="3" fill="#fff"/></g>
+     <path class="sleep-eyes" d="M124 143q12 11 24 0m55 0q12 11 24 0" fill="none" stroke="#382a3f" stroke-width="5" stroke-linecap="round"/>
+     <g fill="#e9949e" opacity=".72"><ellipse cx="120" cy="157" rx="11" ry="4"/><ellipse cx="234" cy="157" rx="11" ry="4"/></g>
+     <path d="M168 164q9-5 18 0l-9 8z" fill="#9c5266"/><path d="M177 171v8m0-1q-8 9-16 4m16-4q8 9 16 4" fill="none" stroke="#4c3548" stroke-linecap="round" stroke-width="3"/>
+     <path d="m108 169-33-4m34 12-33 3m171-11 33-4m-34 12 33 3" fill="none" stroke="#f8e6d5" stroke-width="2.5" stroke-linecap="round"/>
+     <g fill="url(#muzzle2)" stroke="#794a55" stroke-width="3"><ellipse cx="137" cy="263" rx="29" ry="15"/><ellipse cx="226" cy="263" rx="29" ry="15"/></g>
+    </svg>
+<g transform="translate(46 131)" font-family="DejaVu Sans, sans-serif"><text fill="#9dd8b8" font-size="16" letter-spacing="3">YOUR LITTLE PET</text><text y="74" fill="#fff1d2" font-size="43" font-weight="800">The Cat’s House</text><path d="M0 100h104" stroke="#f4bc8b" stroke-width="3" stroke-linecap="round"/><text y="147" fill="#f3cfb2" font-size="20">A cat, a home and little joys</text></g></svg>
