@@ -47,6 +47,31 @@ function activateGame(name) {
   save()
   return true
 }
+// ARM RandomInt uses unsigned 32-bit wraparound and an inclusive range.
+// The browser supplies the initial seed. Subsequent boards share the stream.
+function memoryRandom(seed) {
+  return (size) => {
+    seed = (Math.imul(seed, 0x343fd) + 0x269ec3) >>> 0
+    return ((seed ^ (seed >>> 15)) >>> 0) % size
+  }
+}
+function memoryBoard(level, random) {
+  const [cols, rows, faces, , steps] = data.levels.memory[level - 1]
+  const tiles = Array(cols * rows).fill(-1)
+  const place = (face) => {
+    for (let n = 0; n < 2; n++) {
+      let slot
+      do {
+        slot = random(cols) + cols * random(rows)
+      } while (tiles[slot] !== -1)
+      tiles[slot] = face
+    }
+  }
+  const bonuses = Math.floor(level / 10)
+  for (let i = 0; i < bonuses; i++) place(steps ? 21 : 20)
+  for (let i = 0; i < tiles.length / 2 - bonuses; i++) place(i % faces)
+  return tiles
+}
 function matchLevel(level) {
   return (
     data.levels.match3[level - 1] || [Math.min(64, 20 + level), Math.max(2, 20 - level) * 60, 8, 500]
@@ -57,6 +82,7 @@ class Mini {
     this.name = name
     this.memory = name === 'memory'
     this.flight = name === 'flappycat'
+    if (this.memory) this.random = memoryRandom(Math.floor(Math.random() * 0x100000000))
     this.ReStart()
     play(
       'sounds/' + (this.flight ? 'back_flappycat' : this.memory ? 'back_memory' : 'bj_music') + '.mp3',
@@ -115,14 +141,11 @@ class Mini {
     this.hideAt = 0
     this.running = false
     if (this.memory) {
-      const [cols, rows, faces, limit, steps] = data.levels.memory[this.level - 1]
+      const [cols, , , limit, steps] = data.levels.memory[this.level - 1]
       this.cols = cols
       this.steps = !!steps
       this.left = this.limit = limit
-      const bonuses = Math.floor(this.level / 10)
-      const pairs = Array.from({ length: (cols * rows) / 2 - bonuses }, (_, i) => i % faces)
-      for (let i = 0; i < bonuses; i++) pairs.push(this.steps ? 21 : 20)
-      this.tiles = shuffle(pairs.concat(pairs))
+      this.tiles = memoryBoard(this.level, this.random)
       this.size = 126 * 1.1
     } else if (this.flight) {
       this.levelScore = 0

@@ -198,3 +198,27 @@ for level, score in enumerate([100, 320, 660, 1120], 1):
     totals.append(active(0xa5518, 0xa5534, 13))
 print('Activated flight cumulative coins', totals)
 assert totals == [2, 8, 21, 43]
+
+
+# Keep the original RandomInt calls and collision retries. Supply only the
+# allocator's already filled (-1) buffer, as at 0xc1764.
+cpu.reg_write(reg.UC_ARM64_REG_X22, obj)
+run(0xbd008, 0xbd284)
+run(0x46f1c, 0x46f20)
+seed_ptr = cpu.reg_read(reg.UC_ARM64_REG_X4) + 0x790
+decks = []
+for seed in (0, 1, 0xdeadbeef):
+    cpu.mem_write(seed_ptr, struct.pack('<I', seed))
+    for level, (cols, rows, *_) in enumerate(memory, 1):
+        put(0x268, level)
+        cpu.reg_write(reg.UC_ARM64_REG_X27, obj)
+        run(0xc0c04, 0xc0c3c)
+        assert cpu.reg_read(reg.UC_ARM64_REG_W22) == cols * rows
+        cpu.mem_write(obj + 0x3000, b'\xff' * (cols * rows * 4))
+        cpu.reg_write(reg.UC_ARM64_REG_X28, obj + 0x3000)
+        cpu.emu_start(base + 0xc0c40, base + 0xc0d70, count=100000)
+        assert cpu.reg_read(reg.UC_ARM64_REG_PC) == base + 0xc0d70
+        decks.append(read(0x3000, cols * rows))
+deck_hash = hashlib.sha256(json.dumps(decks, separators=(',', ':')).encode()).hexdigest()
+print('Memory, 75 seeded boards:', deck_hash)
+assert deck_hash == 'a2b927b4664518c3c97037a44c4a423024184b7487ce194650b722f5df957160'

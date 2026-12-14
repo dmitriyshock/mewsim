@@ -259,6 +259,17 @@ const puppeteer = require('puppeteer-core')
       [39, 120, 8, 500],
       [64, 120, 8, 500],
     ])
+    assert.equal(
+      await run(() => {
+        const boards = [0, 1, 0xdeadbeef].flatMap((seed) => {
+          const random = memoryRandom(seed)
+          return data.levels.memory.map((_, i) => memoryBoard(i + 1, random))
+        })
+        return sha(new TextEncoder().encode(JSON.stringify(boards)))
+      }),
+      'a2b927b4664518c3c97037a44c4a423024184b7487ce194650b722f5df957160',
+    )
+    console.log('75 Memory boards match Unicorn')
     const unlockCheckpoint = async (name) => {
       await page.evaluate((game) => {
         go(game)
