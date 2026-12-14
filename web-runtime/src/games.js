@@ -76,7 +76,7 @@ class Mini {
     // The Lua activation window quotes the full amount before the user decides.
     if (this.memory) return this.level
     if (this.flight) return this.flightCoins
-    return Math.round((this.score * this.timeBank) / 100000)
+    return this.matchCoins
   }
   GetWinCoins() {
     return this.GetCoinsWin()
@@ -92,7 +92,7 @@ class Mini {
     save()
   }
   ReStart() {
-    this.won = this.score = this.timeBank = this.flightCoins = 0
+    this.won = this.score = this.matchCoins = this.timeBank = this.flightCoins = 0
     this.level = 1
     this.paid = false
     this.ReStartLevel()
@@ -187,8 +187,15 @@ class Mini {
       this.won = this.level
       if (this.flight) {
         this.score += this.levelScore
-        this.flightCoins += Math.floor(this.levelScore / 50) + 1
-      } else if (!this.memory) this.timeBank += this.left
+        this.flightCoins += Math.floor(this.levelScore / 50)
+      } else if (!this.memory) {
+        // ARM adds the remaining float seconds and stores the rounded payout
+        // only on completion. Mid-level changes do not alter the last award.
+        const f = Math.fround
+        this.timeBank = f(this.timeBank + f(this.left))
+        const product = f(f(this.score) * this.timeBank)
+        this.matchCoins = Math.trunc(f(product * f(0.00001) + 0.5))
+      }
       state.levels[this.name] = Math.max(this.level, state.levels[this.name] || 0)
     }
     if (this.flight && !win) {
@@ -229,9 +236,9 @@ class Mini {
     if (t[i] == null || i === j) return
     if (this.memory) {
       play('sounds/misc_paper4.wav')
+      if (this.steps) this.left = Math.max(0, this.left - 1)
       if (j < 0) this.first = i
       else {
-        if (this.steps) this.left = Math.max(0, this.left - 1)
         this.second = i
         this.hideAt = this.elapsed + 0.65
       }

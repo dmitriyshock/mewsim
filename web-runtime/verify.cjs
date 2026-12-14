@@ -293,8 +293,11 @@ const puppeteer = require('puppeteer-core')
               return [i, t.indexOf(t[i], i + 1)]
             })
             assert(a >= 0 && b > a)
+            const left = await run(() => world.game.left)
             await tapTile(a)
+            if (level === 1) assert.equal(await run(() => world.game.left), left - 1)
             await tapTile(b)
+            if (level === 1) assert.equal(await run(() => world.game.left), left - 2)
             await advance(0.8)
           }
         }
@@ -389,6 +392,70 @@ const puppeteer = require('puppeteer-core')
       )
     }
     console.log('Unicorn tables match. Lua payout windows persisted 2, 4 and 5 coins.')
+    // Grant only the activation price in this disposable profile. Let the
+    // APK's own purchase dialog set the flag, then exercise each payout UI.
+    for (const [name, coins] of [
+      ['memory', 4],
+      ['match3', 45],
+      ['flappycat', 43],
+    ]) {
+      const before = await page.evaluate((game) => {
+        const balance = [...state.balance]
+        const good = new Good(game)
+        state.balance[good.GetCurrency()] += good.GetPrice()
+        call('activate', world.global('WindowActivationMinigame'), game)
+        step(0.01)
+        return balance
+      }, name)
+      await tap(37, true)
+      await tap(68, true)
+      assert.deepEqual(
+        await run(() => [
+          world.name,
+          state.balance,
+          !!(state.property & (1 << activationBits[world.name])),
+          faults,
+        ]),
+        [name, before, true, []],
+      )
+      if (await run(() => world.gui.getCurrentLayout().name === 'MessageBox')) await tap(68, true)
+      // Inject the same end-of-level inputs as the independent Unicorn run.
+      const payouts = await run(() => {
+        const g = world.game
+        if (g.flight) {
+          return [100, 320, 660, 1120].map((score) => {
+            g.levelScore = score
+            g.end(true)
+            step(0.01)
+            return g.GetWinCoins()
+          })
+        }
+        g.level = 4
+        g.ReStartLevel()
+        if (!g.memory) {
+          g.timeBank = 301.5
+          g.left = 62.25
+          g.score = 12345
+        }
+        g.end(true)
+        step(0.01)
+        return [g.GetCoinsWin()]
+      })
+      assert.deepEqual(payouts, name === 'flappycat' ? [2, 8, 21, 43] : [coins])
+      if (name === 'match3') await tap(68, true)
+      if (name === 'flappycat') await tap(68, true)
+      else await tapText('descr_quit')
+      assert.deepEqual(
+        await run(() => [
+          world.name,
+          state.balance[0],
+          JSON.parse(localStorage.getItem(KEY)).balance[0],
+          faults,
+        ]),
+        ['home', before[0] + coins, before[0] + coins, []],
+      )
+      console.log('Activated payout', name, payouts)
+    }
     // Keep the APK shop handler, bowl, actor callbacks and persistence real.
     // Control the clock and starting needs so a single drink crosses the threshold.
     await run(() => {

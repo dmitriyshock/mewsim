@@ -133,3 +133,68 @@ for cold in (False, True):
     trace = offline_steps(605250, cold)
     assert trace == ([300, 300, 5.25] if cold else [60] * 10 + [5.25])
     print('RefreshOfflineTime', 'load' if cold else 'resume', trace)
+
+
+# Follow the two card-selection branches. Skip animation and sound calls.
+cpu.reg_write(reg.UC_ARM64_REG_X22, obj)
+put(0x268, 1)
+put(0x84, 1)  # first level, fifth word
+cpu.mem_write(obj + 0x298, struct.pack('<f', 10))
+cpu.mem_write(obj + 0x288, bytes(16))
+cpu.mem_write(obj + 0xf058, bytes(8))
+for slot, start, end, expected in ((0x288, 0xbcca4, 0xbccb8, 9), (0x290, 0xbcbf0, 0xbcbf4, 8)):
+    cpu.reg_write(reg.UC_ARM64_REG_X20, obj + slot)
+    run(start, end)
+    assert read(slot)[0] == obj + slot
+    run(0xbcd28 if slot == 0x288 else 0xbcc6c, 0xbcad8)
+    assert struct.unpack('<f', cpu.mem_read(obj + 0x298, 4))[0] == expected
+print('Memory card presses: 10 -> 9 -> 8')
+
+
+def active(start, end, bit):
+    # Scene -> game -> settings; stop on entry to the wallet call.
+    for offset in (0, 0x10, 0x20):
+        cpu.mem_write(obj + offset, struct.pack('<Q', obj))
+    # For flight the scene's coin bank and settings flags have the same
+    # offset in different structures, so use a separate settings object.
+    cpu.mem_write(obj + 0x10, struct.pack('<Q', obj + 0x1000))
+    put(0x10a0, 1 << bit)
+    for r in (reg.UC_ARM64_REG_X0, reg.UC_ARM64_REG_X19, reg.UC_ARM64_REG_X20):
+        cpu.reg_write(r, obj)
+    run(start, end)
+    assert cpu.reg_read(reg.UC_ARM64_REG_W1) == 0
+    return cpu.reg_read(reg.UC_ARM64_REG_W2)
+
+
+put(0x268, 4)
+assert active(0xbf144, 0xbf160, 12) == 4
+for points, bank, remaining, expected in (
+        (2000, 300, 100, 8), (1500, 0, 100, 2), (4500, 0, 100, 5),
+        (12345, 301.5, 62.25, 45)):
+    cpu.mem_write(obj + 0xb4, struct.pack('<ffI', remaining, bank, points))
+    run(0xb87a4, 0xb87d4)
+    assert active(0xb190c, 0xb192c, 6) == expected
+print('Activated Memory: 4. Match3: 8, 2, 5, 45')
+
+# Convert the level score using the original tick loop, including the
+# special zero-remainder path. Stop before scene allocation and audio.
+put(0x9c, 0)
+put(0xa0, 0)
+put(0xa4, 0)
+totals = []
+for level, score in enumerate([100, 320, 660, 1120], 1):
+    put(0x7c, level)
+    put(0x98, score)
+    run(0xa7378, 0xa6f78)
+    for _ in range(2000):
+        shown, target = struct.unpack('<ii', cpu.mem_read(obj + 0x94, 8))
+        if target == shown and target <= 0:
+            run(0xa72e4, 0xa77f4)
+            run(0xa7f5c, 0xa6f78)
+            break
+        run(0xa72e4, 0xa6f78)
+    else:
+        raise AssertionError('score counter did not settle')
+    totals.append(active(0xa5518, 0xa5534, 13))
+print('Activated flight cumulative coins', totals)
+assert totals == [2, 8, 21, 43]
