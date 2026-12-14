@@ -335,6 +335,39 @@ const puppeteer = require('puppeteer-core')
       ],
     )
     console.log('63 gate layouts and 3159 collision / pass cases match ARM')
+    // Run the same flight update used by the renderer. Skip only drawing and
+    // audio in these accelerated stages. No direct writes to scores or passes.
+    const flyRemaining = async () =>
+      run(() => {
+        const g = world.game,
+          totals = [],
+          audio = play
+        play = () => {}
+        try {
+          for (let level = g.level; level <= 4; level++) {
+            if (g.level !== level || g.phase !== 'playing') throw Error('Flight did not advance')
+            Object.assign(g, flightLayout(W, H, level, 0))
+            if (g.gates.length !== 10 + 6 * (level - 1)) throw Error('Gate count')
+            for (let i = 0; i < 3300 && g.level === level && g.phase === 'playing'; i++) {
+              const next = g.gates[g.passed] || g.gates.at(-1)
+              const dy = g.y - (next.bottom - g.gap / 2)
+              if (!g.running || (g.v > 0 && dy > 45) || (g.v > -420 && dy > 125 && next.x < W / 4 + 350))
+                g.press(0, 0)
+              g.elapsed += 1 / 30
+              g.advanceFlight(1 / 30)
+            }
+            if (g.phase === 'loss' || g.won !== level)
+              throw Error('Flight failed at ' + level + ' / ' + g.passed)
+            totals.push(g.GetWinCoins())
+          }
+          step(0.01)
+          if (g.score !== 2200 || g.passed !== 28)
+            throw Error('Incomplete flight ' + g.score + ' / ' + g.passed)
+          return totals
+        } finally {
+          play = audio
+        }
+      })
     const unlockCheckpoint = async (name) => {
       await page.evaluate((game) => {
         go(game)
@@ -485,7 +518,9 @@ const puppeteer = require('puppeteer-core')
           false,
         ])
         // Fly the entire first level with touch inputs at 30 simulated ticks/s.
-        await run(() => Object.assign(world.game, flightLayout(W, H, 1, 0)) && true)
+        await run(() => {
+          Object.assign(world.game, flightLayout(W, H, 1, 0))
+        })
         let taps = 0
         for (; taps < 100; taps++) {
           await page.touchscreen.tap(480, 270)
@@ -510,16 +545,6 @@ const puppeteer = require('puppeteer-core')
         assert(taps < 100)
         console.log('Match3 levels 1–4 cleared, flight hit, restart and 10 passes', taps + 1, 'taps')
         assert.deepEqual(
-          await run(() =>
-            [1, 2, 3, 4].map((level) => {
-              world.game.level = level
-              world.game.ReStartLevel()
-              return world.game.gates.length
-            }),
-          ),
-          [10, 16, 22, 28],
-        )
-        assert.deepEqual(
           await run(() => {
             const g = world.game
             const bits = (v) => new Uint32Array(new Float32Array([v]).buffer)[0]
@@ -540,18 +565,8 @@ const puppeteer = require('puppeteer-core')
           ],
         )
         console.log('Flight impulse and five updates match ARM float32 bits')
-        // Start just before the finish line to exercise the real checkpoint window.
-        await run(() => {
-          const g = world.game
-          g.running = true
-          g.passed = g.gates.length
-          g.levelScore = g.passed * 10 * g.level
-          for (const gate of g.gates) {
-            gate.passed = true
-            gate.x = -500
-          }
-          step(0.01)
-        })
+        assert.deepEqual(await flyRemaining(), [8, 21, 43])
+        console.log('FlappyCat levels 1–4, 76 passes, 2200 points')
         assert.equal(await run(() => world.game.phase), 'win')
         assert.equal(await run(() => world.game.levelScore), 28 * 40)
       }
@@ -623,28 +638,23 @@ const puppeteer = require('puppeteer-core')
         [name, before, true, []],
       )
       if (await run(() => world.gui.getCurrentLayout().name === 'MessageBox')) await tap(68, true)
-      // Inject the same end-of-level inputs as the independent Unicorn run.
-      const payouts = await run(() => {
-        const g = world.game
-        if (g.flight) {
-          return [100, 320, 660, 1120].map((score) => {
-            g.levelScore = score
-            g.end(true)
-            step(0.01)
-            return g.GetWinCoins()
-          })
-        }
-        g.level = 4
-        g.ReStartLevel()
-        if (!g.memory) {
-          g.timeBank = 301.5
-          g.left = 62.25
-          g.score = 12345
-        }
-        g.end(true)
-        step(0.01)
-        return [g.GetCoinsWin()]
-      })
+      // Use fixed reward inputs for Memory and Match3. Play all four flight levels.
+      const payouts =
+        name === 'flappycat'
+          ? await flyRemaining()
+          : await run(() => {
+              const g = world.game
+              g.level = 4
+              g.ReStartLevel()
+              if (!g.memory) {
+                g.timeBank = 301.5
+                g.left = 62.25
+                g.score = 12345
+              }
+              g.end(true)
+              step(0.01)
+              return [g.GetCoinsWin()]
+            })
       assert.deepEqual(payouts, name === 'flappycat' ? [2, 8, 21, 43] : [coins])
       if (name === 'match3') await tap(68, true)
       if (name === 'flappycat') await tap(68, true)

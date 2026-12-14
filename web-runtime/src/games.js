@@ -432,7 +432,7 @@ class Mini {
       )
     caption('Часть механик экспериментальная', W / 2 - 340, 6, 680, 44, 25)
   }
-  fly(dt) {
+  advanceFlight(dt) {
     const x = W * 0.25
     const flying = this.running && dt > 0 && this.phase === 'playing'
     const helicopter = animated(heliPath, 'helicopter_flight', this.elapsed)
@@ -463,7 +463,14 @@ class Mini {
       this.y = Math.fround(this.y + Math.fround(dt) * this.v)
       this.scroll += this.speed * dt
       if (this.y < this.ceiling || this.y > this.floor) this.end(false)
+      // The flight phase ends when the native remaining counter reaches zero.
+      else if (this.passed === this.gates.length) this.end(true)
     }
+  }
+  fly(dt) {
+    this.advanceFlight(dt)
+    const x = W * 0.25
+    const helicopter = animated(heliPath, 'helicopter_flight', this.elapsed)
     for (let i = 0; i < 5; i++) {
       centerSprite(
         heliPath,
@@ -484,7 +491,6 @@ class Mini {
     const finish = this.gates.at(-1).x + 400
     if (this.level % 4 === 0)
       centerSprite(heliPath, animated(heliPath, 'bag', this.elapsed), finish, H / 2)
-    if (flying && finish <= x && this.passed === this.gates.length) this.end(true)
     if (!this.running) caption('Коснитесь экрана для взлёта', W / 2 - 450, H * 0.7, 900, 90)
   }
 }
