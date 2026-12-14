@@ -2,6 +2,7 @@
 const APK_HASH = '01ce26c35363083e1f645185f930f75f132358709a196cac140d212dbe48fee2'
 const DNP_HASH = '5066f7d9f73a98ef6d53abd24bb5e21615f1c8cf3447f250ff38ae2174cf6bb4'
 async function sha(bytes) {
+  if (!globalThis.crypto?.subtle) return globalThis.sha256(bytes)
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) =>
     b.toString(16).padStart(2, '0'),
   ).join('')
@@ -142,10 +143,8 @@ function parseMap(data) {
   return { ...attrs(root), layers, objects }
 }
 async function readAPK(bytes, progress) {
-  check(
-    (await sha(bytes)) === APK_HASH,
-    'Нужен обычный MewSim 1.4.1 Android 15–16. SHA-256 файла не совпадает.',
-  )
+  await progress('Проверка версии APK…')
+  if ((await sha(bytes)) !== APK_HASH) throw wrongAPK()
   await progress('Чтение ресурсов…')
   const files = fflate.unzipSync(bytes, {
     filter: ({ name }) =>

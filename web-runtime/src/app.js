@@ -1,6 +1,15 @@
 'use strict'
 const $ = (q) => document.querySelector(q)
-const progress = (t) => ($('#status').textContent = t)
+const progress = (message, kind = '') => {
+  const status = $('#status')
+  status.textContent = message
+  status.dataset.state = kind
+}
+const apkControls = ['#choose', '#pick', '#remember', '#again', '#forget']
+function lockImport(locked) {
+  for (const selector of apkControls) $(selector).disabled = locked
+  $('.actions').setAttribute('aria-busy', String(locked))
+}
 const KEY = 'mew141/port-1'
 let data,
   world,
@@ -412,10 +421,12 @@ function coords(e) {
   return [(e.clientX - r.left - r.width / 2) / s + W / 2, (e.clientY - r.top - r.height / 2) / s + H / 2]
 }
 canvas.onpointerdown = (e) => {
-  if (drag) return
+  if (drag || !e.isPrimary || e.button !== 0) return
+  const [x, y] = coords(e)
+  if (!inside([0, 0, W, H], x, y)) return
   canvas.setPointerCapture(e.pointerId)
-  const [x, y] = coords(e),
-    s = world.bg?.height / H
+  if (music?.paused) sound.Resume()
+  const s = world.bg?.height / H
   const target = world.gui.targets.findLast((t) => inside(t.box, x, y))
   const hits =
     target || world.gui.isOpenWindow()
@@ -437,18 +448,20 @@ canvas.onpointerdown = (e) => {
   if (!target && world.game && !world.gui.isOpenWindow()) world.game.press(x, y)
 }
 canvas.onpointermove = (e) => {
-  if (drag?.target?.slider && drag.target.horizontal) {
-    drag.target.click(coords(e)[0])
+  if (!drag || e.pointerId !== drag.id) return
+  const [x, y] = coords(e)
+  if (drag.target?.slider && drag.target.horizontal) {
+    drag.target.click(x)
     return
   }
-  if (drag?.list) {
-    drag.list.offset = clamp(drag.offset + drag.y - coords(e)[1], 0, drag.list.overflow)
-    return
-  }
-  if (!drag || e.pointerId !== drag.id || drag.target || world.gui.isOpenWindow() || !world.map) return
-  const [x, y] = coords(e),
-    s = world.bg.height / H
   if (Math.hypot(x - drag.x, y - drag.y) < 10 && !drag.moved) return
+  if (drag.list) {
+    drag.list.offset = clamp(drag.offset + drag.y - y, 0, drag.list.overflow)
+    drag.moved = true
+    return
+  }
+  if (drag.target || world.gui.isOpenWindow() || !world.map) return
+  const s = world.bg.height / H
   const a = drag.a
   if (a?.name === 'cat' && ((!drag.moved && Math.abs(y - drag.y) < Math.abs(x - drag.x)) || drag.pet)) {
     if (!drag.pet) a.event('onMotionStarted')
@@ -467,7 +480,7 @@ canvas.onpointermove = (e) => {
   } else world.camera = clamp(drag.cam + (drag.x - x) * s, (W * s) / 2, world.bg.width - (W * s) / 2)
   drag.moved = true
 }
-canvas.onpointerup = canvas.onpointercancel = (e) => {
+function finishPointer(e) {
   if (!drag || e.pointerId !== drag.id) return
   const { a, target, moved, pet: dragPet } = drag,
     [x, y] = coords(e)
@@ -477,11 +490,13 @@ canvas.onpointerup = canvas.onpointercancel = (e) => {
     a.grabbed = false
     a.event('onDropped')
     if (!a.tasks.length) a.freeFall()
-  } else if (e.type === 'pointercancel' || moved) a?.event('onKillFocus')
+  } else if (e.type !== 'pointerup' || moved) a?.event('onKillFocus')
   else if (target && inside(target.box, x, y)) target.click(x)
   else if (a) a.event('onReleased')
   save()
 }
+canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = finishPointer
+canvas.oncontextmenu = (e) => e.preventDefault()
 canvas.onwheel = (e) => {
   const list = world.gui.getCurrentLayout().children.find((c) => c.type === 'list')
   if (list) list.offset = clamp((list.offset || 0) + e.deltaY, 0, list.overflow)
@@ -495,17 +510,37 @@ window.onkeydown = (e) => {
     } else if (world.game) sceneRequest = 'home'
   }
 }
+class ImportError extends Error {}
+const APK_NAME = 'MewSim-1.4.1-Android15-16.apk'
+const APK_BYTES = 100770629
+const wrongAPK = () =>
+  new ImportError(
+    'Этот файл отличается от оригинального ' +
+      APK_NAME +
+      '. Выберите обычный релиз 1.4.1. Сборки 1.4.0 и 1.4.4 не поддерживаются.',
+  )
 async function boot(file) {
+  if (!file || $('#choose').disabled || document.body.classList.contains('playing')) return
+  lockImport(true)
   try {
-    $('#pick').disabled = true
+    if (file.size !== APK_BYTES) throw wrongAPK()
     const remember = $('#remember').checked
-    data = await readAPK(new Uint8Array(await file.arrayBuffer()), async (s) => {
-      progress(s)
+    progress('Открытие файла…')
+    let bytes
+    try {
+      bytes = new Uint8Array(await file.arrayBuffer())
+    } catch {
+      throw new ImportError(
+        'Браузер не смог прочитать файл. Скачайте APK в память телефона ' +
+          'и выберите его из папки «Загрузки».',
+      )
+    }
+    data = await readAPK(bytes, async (message) => {
+      progress(message)
       await new Promise((r) => setTimeout(r, 24))
     })
-    W = Math.round(
-      H * clamp(Math.max(innerWidth, innerHeight) / Math.min(innerWidth, innerHeight), 16 / 9, 21 / 9),
-    )
+    const { width, height } = $('#play-area').getBoundingClientRect()
+    W = Math.round(H * clamp(Math.max(width, height) / Math.min(width, height), 16 / 9, 21 / 9))
     canvas.width = W
     canvas.height = H
     state = defaults()
@@ -513,21 +548,29 @@ async function boot(file) {
       Object.assign(state, JSON.parse(localStorage.getItem(KEY)))
     } catch {}
     go(state.scene || 'home')
+    step(0.001)
     if (remember)
       apkCache('put', file).catch(() =>
         note('Не удалось запомнить APK. При следующем запуске выберите его снова.'),
       )
     $('main').hidden = true
     canvas.hidden = false
+    document.body.classList.add('playing')
     last = performance.now()
-    step(0.001)
     requestAnimationFrame(loop)
     setInterval(save, 3000)
-    progress('OK')
+    progress('OK', 'ready')
   } catch (e) {
-    console.error(e.stack || e)
-    $('#pick').disabled = false
-    progress('Ошибка · ' + String(e))
+    if (!(e instanceof ImportError)) console.error(e.stack || e)
+    music?.pause()
+    world = data = state = null
+    const message =
+      e instanceof ImportError
+        ? e.message
+        : 'Не удалось открыть игру. Закройте другие вкладки, откройте HTML в Chrome и попробуйте снова.'
+    progress('Ошибка. ' + message, 'error')
+    lockImport(false)
+    $('#choose').focus({ preventScroll: true })
   }
 }
 function apkCache(method, file) {
@@ -556,12 +599,20 @@ apkCache('get')
     if (!file) return
     $('#again').hidden = $('#forget').hidden = false
     $('#again').onclick = () => boot(file)
-    $('#forget').onclick = () =>
-      apkCache('delete').then(() => {
+    $('#forget').onclick = async () => {
+      lockImport(true)
+      try {
+        await apkCache('delete')
         $('#again').hidden = $('#forget').hidden = true
         $('#again').onclick = null
-        progress('APK удалён из браузера. Прогресс сохранён.')
-      })
+        progress('Копия APK удалена. Сохранение игры осталось в браузере.')
+      } catch {
+        progress('Ошибка. Браузер не смог удалить копию APK.', 'error')
+      } finally {
+        lockImport(false)
+        $('#choose').focus({ preventScroll: true })
+      }
+    }
   })
   .catch(() => {
     $('#cache').hidden = true
@@ -572,4 +623,10 @@ document.onvisibilitychange = () => {
   if (document.hidden) music?.pause()
   else sound.Resume()
 }
-$('#pick').onchange = (e) => boot(e.target.files[0])
+$('#choose').onclick = () => $('#pick').click()
+$('#pick').onchange = (e) => {
+  const [file] = e.target.files
+  // Reopening the picker must fire change again even if the same file is selected.
+  e.target.value = ''
+  boot(file)
+}

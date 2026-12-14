@@ -11,9 +11,15 @@ const puppeteer = require('puppeteer-core')
     args: chrome ? chrome.args : [],
   })
   const errors = []
+  const android14 = path.join(path.dirname(android), 'MewSim-1.4.0-Android16.apk')
   try {
     const page = await browser.newPage()
     const run = async (fn) => page.evaluate(fn)
+    // Exercise the offline SHA-256 implementation when Web Crypto is unavailable.
+    await page.evaluateOnNewDocument(() => {
+      if (innerWidth === 1080 && globalThis.crypto)
+        Object.defineProperty(crypto, 'subtle', { value: undefined })
+    })
     const pathHTML = pathToFileURL(path.resolve(process.env.ENTRY || 'local/index.html')).href
     page.on('pageerror', (e) => errors.push(e.message))
     page.on('request', (r) => {
@@ -25,20 +31,27 @@ const puppeteer = require('puppeteer-core')
     const shot = async (name) => {
       if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, name + '.png') })
     }
-    const viewport = (width) => page.setViewport({ width, height: 540, hasTouch: true })
+    const viewport = (width, height = 540) =>
+      page.setViewport({ width, height, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
+    async function choose(file) {
+      const [chooser] = await Promise.all([page.waitForFileChooser(), page.tap('#choose')])
+      await chooser.accept([file])
+    }
+    const importStatus = () =>
+      page.waitForFunction(
+        () => ['ready', 'error'].includes(document.querySelector('#status').dataset.state),
+        { timeout: 90000 },
+      )
     async function start() {
       await page.goto(pathHTML)
       if (await run(() => innerWidth === 1260)) {
         await page.waitForSelector('#again', { visible: true, timeout: 8000 })
-        await page.click('#again')
+        await page.tap('#again')
       } else {
-        if (await run(() => innerWidth === 960)) await page.click('#remember')
-        await (await page.$('#pick')).uploadFile(android)
+        if (await run(() => innerWidth === 960)) await page.tap('#remember')
+        await choose(android)
       }
-      await page.waitForFunction(
-        () => /^(OK|Ошибка)/.test(document.querySelector('#status').textContent),
-        { timeout: 90000 },
-      )
+      await importStatus()
       assert.equal(await run(() => document.querySelector('#status').textContent), 'OK')
       await run(() => {
         paused = true
@@ -79,17 +92,57 @@ const puppeteer = require('puppeteer-core')
           x = ((x - world.left) * H) / world.bg.height
           y = (y * H) / world.bg.height
         }
-        const s = Math.min(innerWidth / W, innerHeight / H)
-        return [innerWidth / 2 + (x - W / 2) * s, innerHeight / 2 + (y - H / 2) * s]
+        const r = canvas.getBoundingClientRect()
+        const s = Math.min(r.width / W, r.height / H)
+        return [r.left + r.width / 2 + (x - W / 2) * s, r.top + r.height / 2 + (y - H / 2) * s]
       }, id)
     }
     async function tap(n, touch = false) {
       const [x, y] = await point(n)
-      assert(x >= 0 && x <= (await run(() => innerWidth)) && y >= 0 && y <= 540, 'outside: ' + [n, x, y])
+      assert(
+        x >= 0 && x <= (await run(() => innerWidth)) && y >= 0 && y <= (await run(() => innerHeight)),
+        'outside: ' + [n, x, y],
+      )
       if (touch) await page.touchscreen.tap(x, y)
       else await page.mouse.click(x, y)
       await advance(0.8)
     }
+    await viewport(360, 800)
+    await page.goto(pathHTML)
+    assert(await run(() => document.documentElement.scrollWidth === innerWidth))
+    assert(await run(() => document.querySelector('#choose').getBoundingClientRect().height >= 48))
+    const [cancelled] = await Promise.all([page.waitForFileChooser(), page.tap('#choose')])
+    await cancelled.cancel()
+    assert.equal(await run(() => document.querySelector('#status').textContent), '')
+    // First reject a short file, then a different build with the exact same length.
+    for (const invalid of [
+      path.resolve('package.json'),
+      ...(fs.existsSync(android14) ? [android14] : []),
+    ]) {
+      await choose(invalid)
+      await importStatus()
+      assert.match(await run(() => document.querySelector('#status').textContent), /Ошибка.*1\.4\.1/)
+      assert(await run(() => !document.querySelector('#choose').disabled && canvas.hidden))
+    }
+    await choose(android)
+    await importStatus()
+    assert.equal(await run(() => document.querySelector('#status').dataset.state), 'ready')
+    assert(await run(() => getComputedStyle(document.querySelector('#rotate')).display !== 'none'))
+    await run(() => {
+      paused = true
+      step(0.6)
+    })
+    await viewport(800, 360)
+    assert(await run(() => getComputedStyle(document.querySelector('#rotate')).display === 'none'))
+    assert(await run(() => W / H > 2))
+    await tap(68, true)
+    assert(await run(() => world.gui.isOpenWindow()))
+    console.log('Portrait picker, cancellation, wrong APK recovery and touch after rotation')
+    // Reset the test profile before the full tutorial scenario.
+    await run(() => {
+      world = null
+      localStorage.removeItem(KEY)
+    })
     await viewport(960)
     await start()
     assert.deepEqual(
@@ -205,6 +258,7 @@ const puppeteer = require('puppeteer-core')
     for (const width of [1080, 1260]) {
       await viewport(width)
       await start()
+      assert.equal(await run(() => !!crypto.subtle), width !== 1080)
       assert.deepEqual(
         await run(() => [state.name, state.color, state.female, state.balance[0], state.tutorial]),
         progress,
@@ -254,7 +308,31 @@ const puppeteer = require('puppeteer-core')
         call('achievements', world.global('WindowAchivment'))
         step(0.6)
       })
+      if (await run(() => world.gui.getCurrentLayout().name === 'MessageBox')) await tap(68, true)
       await shot('achievements')
+      const listArea = await run(() => {
+        const list = world.gui.getCurrentLayout().children.find((c) => c.type === 'list')
+        const [x, y, w, h] = list.clip
+        const r = canvas.getBoundingClientRect()
+        const scale = Math.min(r.width / W, r.height / H)
+        return [
+          r.left + r.width / 2 + (x + w / 2 - W / 2) * scale,
+          r.top + r.height / 2 + (y + h * 0.6 - H / 2) * scale,
+        ]
+      })
+      await page.touchscreen.touchStart(...listArea)
+      await page.touchscreen.touchMove(listArea[0], listArea[1] - 100)
+      await page.touchscreen.touchEnd()
+      await advance()
+      assert(
+        await run(() => {
+          const layout = world.gui.getCurrentLayout()
+          return (
+            layout.name === 'WindowAchivment' &&
+            layout.children.find((c) => c.type === 'list').offset > 0
+          )
+        }),
+      )
       await run(() => {
         state.birth = Date.now() - 4 * 86400000
         go('home')
@@ -276,6 +354,15 @@ const puppeteer = require('puppeteer-core')
       assert.deepEqual(await run(() => faults), [])
       console.log('Reload and layout', width, 540)
     }
+    await page.goto(pathHTML)
+    await page.waitForSelector('#forget', { visible: true })
+    await page.tap('#forget')
+    await page.waitForFunction(() => document.querySelector('#again').hidden)
+    assert(await run(() => localStorage.getItem(KEY) !== null))
+    await page.reload()
+    assert.equal(await run(() => apkCache('get')), undefined)
+    assert(await run(() => document.querySelector('#again').hidden))
+    console.log('Cache removal preserves progress')
     assert.deepEqual(errors, [])
     console.log('No network requests or unhandled browser errors')
   } finally {
