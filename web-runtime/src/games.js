@@ -1,13 +1,6 @@
 'use strict'
 // The APK has GUI scripts, but no Lua board/physics implementation.
 // Level tables come from S3E. See README for the remaining approximations.
-const shuffle = (a) => {
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[a[i], a[j]] = [a[j], a[i]]
-  }
-  return a
-}
 const unitPath = '@x/minigames/match3/bejeweled_units'
 const cookiePath = '@x/minigames/memory/memory'
 const heliPath = '@x/minigames/flappycat/flappycat'
@@ -77,12 +70,35 @@ function matchLevel(level) {
     data.levels.match3[level - 1] || [Math.min(64, 20 + level), Math.max(2, 20 - level) * 60, 8, 500]
   )
 }
+// The Match3 board uses a different generator from the Memory deck.
+function matchRandom(seed) {
+  let state = BigInt(seed)
+  return (size) => {
+    state = BigInt.asUintN(64, 0x5851f42d4c957f2dn * state + 1n)
+    return Number((state >> 32n) & 0x7fffffffn) % size
+  }
+}
+function matchBoard([target, , colors], random, existingGold) {
+  const tiles = Array(64)
+  const gold = existingGold || new Set()
+  for (let i = 63; i >= 0; i--) tiles[i] = random(colors)
+  if (!existingGold) while (gold.size < target) gold.add(random(8) + random(8) * 8)
+  for (;;) {
+    const reroll = [...matches(tiles)].sort((a, b) => b - a)
+    if (!reroll.length) return { tiles, gold }
+    for (const i of reroll) tiles[i] = random(colors)
+  }
+}
 class Mini {
   constructor(name) {
     this.name = name
     this.memory = name === 'memory'
     this.flight = name === 'flappycat'
     if (this.memory) this.random = memoryRandom(Math.floor(Math.random() * 0x100000000))
+    if (!this.memory && !this.flight) {
+      const words = crypto.getRandomValues(new Uint32Array(2))
+      this.random = matchRandom((BigInt(words[0]) << 32n) | BigInt(words[1]))
+    }
     this.ReStart()
     play(
       'sounds/' + (this.flight ? 'back_flappycat' : this.memory ? 'back_memory' : 'bj_music') + '.mp3',
@@ -158,33 +174,23 @@ class Mini {
         y: 300 + Math.random() * 360,
       }))
     } else {
-      const [gold, seconds, colors, points] = matchLevel(this.level)
+      const [, seconds, colors, points] = matchLevel(this.level)
       this.cols = 8
       this.size = 106
       this.left = this.limit = seconds
       this.colors = colors
       this.goldPoints = points
-      this.gold = new Set(shuffle([...Array(64).keys()]).slice(0, gold))
-      this.newGems()
+      this.newGems(false)
     }
   }
   gem() {
-    return Math.floor(Math.random() * this.colors)
+    return this.random(this.colors)
   }
-  newGems() {
-    do {
-      const t = (this.tiles = [])
-      for (let i = 0; i < 64; i++) {
-        let g
-        do {
-          g = this.gem()
-        } while (
-          (i % 8 >= 2 && g === t[i - 1] && g === t[i - 2]) ||
-          (i >= 16 && g === t[i - 8] && g === t[i - 16])
-        )
-        t.push(g)
-      }
-    } while (!legal(this.tiles))
+  newGems(keepGold = true) {
+    const level = matchLevel(this.level)
+    const board = matchBoard(level, this.random, keepGold ? this.gold : undefined)
+    this.tiles = board.tiles
+    this.gold = board.gold
   }
   Hint() {
     if (!purchase(this.memory ? 'hint_mg_memory' : 'hint_mg_match3'))

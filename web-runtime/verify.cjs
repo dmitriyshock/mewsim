@@ -270,6 +270,29 @@ const puppeteer = require('puppeteer-core')
       'a2b927b4664518c3c97037a44c4a423024184b7487ce194650b722f5df957160',
     )
     console.log('75 Memory boards match Unicorn')
+    assert.equal(
+      await run(() => {
+        const seeds = [
+          0n,
+          1n,
+          2n,
+          523n,
+          0x7fffffffn,
+          0xdeadbeefn,
+          0x123456789abcdef0n,
+          0xffffffffffffffffn,
+        ]
+        const fields = seeds.flatMap((seed) =>
+          [...Array.from({ length: 16 }, (_, i) => i + 1), 20, 44, 45, 99].map((level) => {
+            const { tiles, gold } = matchBoard(matchLevel(level), matchRandom(seed))
+            return [tiles, [...gold].sort((a, b) => a - b)]
+          }),
+        )
+        return sha(new TextEncoder().encode(JSON.stringify(fields)))
+      }),
+      '7426d0e68e21db57369840a9afe0436fbe846754790789e2d4752cf74c03d911',
+    )
+    console.log('160 Match3 boards including all gold tiles match ARM')
     const unlockCheckpoint = async (name) => {
       await page.evaluate((game) => {
         go(game)
