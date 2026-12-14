@@ -352,6 +352,27 @@ const puppeteer = require('puppeteer-core')
           ),
           [10, 16, 22, 28],
         )
+        assert.deepEqual(
+          await run(() => {
+            const g = world.game
+            const bits = (v) => new Uint32Array(new Float32Array([v]).buffer)[0]
+            g.press(0, 0)
+            const trace = [0.025, 0.04, 0.01, 0.033, 0.08].map((dt) => {
+              g.fly(dt)
+              return [bits(g.y), bits(g.v)]
+            })
+            g.ReStartLevel()
+            return trace
+          }),
+          [
+            [1139466240, 3284992000],
+            [1138981274, 3283681280],
+            [1138873140, 3282370560],
+            [1138559550, 3281059840],
+            [1137904190, 3279552512],
+          ],
+        )
+        console.log('Flight impulse and five updates match ARM float32 bits')
         // Start just before the finish line to exercise the real checkpoint window.
         await run(() => {
           const g = world.game

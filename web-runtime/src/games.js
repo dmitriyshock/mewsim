@@ -376,8 +376,10 @@ class Mini {
     const x = W * 0.25
     const flying = this.running && dt > 0 && this.phase === 'playing'
     if (flying) {
-      this.v += 1200 * dt
-      this.y += this.v * dt
+      // At unit scale the native flight update adds 40 once per tick.
+      // Only integration of the resulting velocity uses elapsed seconds.
+      this.v = Math.fround(this.v + 40)
+      this.y = Math.fround(this.y + Math.fround(dt) * this.v)
       this.scroll += (200 + 3 * this.level) * dt
       if (this.y < 45 || this.y > H - 125) this.end(false)
     }

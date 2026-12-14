@@ -222,3 +222,24 @@ for seed in (0, 1, 0xdeadbeef):
 deck_hash = hashlib.sha256(json.dumps(decks, separators=(',', ':')).encode()).hexdigest()
 print('Memory, 75 seeded boards:', deck_hash)
 assert deck_hash == 'a2b927b4664518c3c97037a44c4a423024184b7487ce194650b722f5df957160'
+
+
+# Normalized scale 1, height 960. Only the impulse and free flight are run.
+# Supply the global scale pointer after the page-relative lookup.
+cpu.reg_write(reg.UC_ARM64_REG_X19, obj)
+cpu.reg_write(reg.UC_ARM64_REG_X0, obj + 0x4000)
+cpu.mem_write(obj + 0x4000, struct.pack('<f', 1.0))
+cpu.mem_write(obj + 0xb4, struct.pack('<f', 480.0))
+cpu.reg_write(reg.UC_ARM64_REG_S1, 0)
+run(0xa3eac, 0xa3ec0)
+flight = []
+for dt in (0.025, 0.04, 0.01, 0.033, 0.08):
+    cpu.reg_write(reg.UC_ARM64_REG_S8, struct.unpack('<I', struct.pack('<f', dt))[0])
+    run(0xa7304, 0xa730c)
+    cpu.reg_write(reg.UC_ARM64_REG_X0, obj + 0x4000)
+    run(0xa7310, 0xa734c)
+    flight.append([read(0xb4)[0], read(0xc0)[0]])
+print('FlappyCat y and vertical velocity as float32 bits:', flight)
+assert flight == [[1139466240, 3284992000], [1138981274, 3283681280],
+                  [1138873140, 3282370560], [1138559550, 3281059840],
+                  [1137904190, 3279552512]]
