@@ -249,6 +249,146 @@ const puppeteer = require('puppeteer-core')
       assert.equal(await run(() => world.name), 'home')
       if (button !== 134) await tap(5)
     }
+    // Match the complete JSON table against the independent Unicorn run.
+    assert.equal(
+      await run(() => sha(new TextEncoder().encode(JSON.stringify(data.levels)))),
+      '334d2f0a5152337141fe9d0b4aa8848c318efd683cf2d76aa8453b65e9cc92b2',
+    )
+    assert.deepEqual(await run(() => [15, 19, 44].map(matchLevel)), [
+      [35, 300, 8, 500],
+      [39, 120, 8, 500],
+      [64, 120, 8, 500],
+    ])
+    const unlockCheckpoint = async (name) => {
+      await page.evaluate((game) => {
+        go(game)
+        step(0.01)
+      }, name)
+      const tapTile = async (index) => {
+        const xy = await page.evaluate((i) => {
+          const g = world.game
+          const r = canvas.getBoundingClientRect()
+          const scale = Math.min(r.width / W, r.height / H)
+          const x = g.x0 + ((i % g.cols) + 0.5) * g.size
+          const y = g.y0 + (Math.floor(i / g.cols) + 0.5) * g.size
+          return [r.left + r.width / 2 + (x - W / 2) * scale, r.top + r.height / 2 + (y - H / 2) * scale]
+        }, index)
+        await page.touchscreen.tap(...xy)
+      }
+      if (name === 'memory') {
+        assert.deepEqual(await run(() => [world.game.tiles.length, world.game.left, world.game.steps]), [
+          6,
+          10,
+          true,
+        ])
+        await advance(1)
+        assert.equal(await run(() => world.game.left), 10)
+        for (let level = 1; level <= 4; level++) {
+          while (
+            await page.evaluate((n) => world.game.level === n && world.game.phase === 'playing', level)
+          ) {
+            const [a, b] = await run(() => {
+              const t = world.game.tiles
+              const i = t.findIndex((v) => v != null)
+              return [i, t.indexOf(t[i], i + 1)]
+            })
+            assert(a >= 0 && b > a)
+            await tapTile(a)
+            await tapTile(b)
+            await advance(0.8)
+          }
+        }
+      } else if (name === 'match3') {
+        assert.deepEqual(
+          await run(() => [world.game.gold.size, world.game.limit, world.game.colors]),
+          [5, 120, 5],
+        )
+        for (let level = 1; level <= 4; level++) {
+          if (await run(() => world.gui.getCurrentLayout().name === 'MessageBox')) await tap(68, true)
+          // Make a legal swap on a real board clear the final objective.
+          const move = await run(() => {
+            const game = world.game
+            const [a, b] = legal(game.tiles)
+            swap(game.tiles, a, b)
+            game.gold = new Set([[...matches(game.tiles)][0]])
+            swap(game.tiles, a, b)
+            return [a, b]
+          })
+          await tapTile(move[0])
+          assert.equal(await run(() => world.game.first), move[0], 'first tile at Match3 level ' + level)
+          await tapTile(move[1])
+          await advance(0.05)
+          assert.deepEqual(
+            await run(() => [world.game.phase, world.game.gold.size]),
+            ['win', 0],
+            'Match3 level ' + level,
+          )
+          await tap(68, true)
+          if (level === 4 && (await run(() => world.gui.getCurrentLayout().name === 'MessageBox')))
+            await tap(68, true)
+        }
+      } else {
+        assert.deepEqual(
+          await run(() =>
+            [1, 2, 3, 4].map((level) => {
+              world.game.level = level
+              world.game.ReStartLevel()
+              return world.game.gates.length
+            }),
+          ),
+          [10, 16, 22, 28],
+        )
+        // Start just before the finish line to exercise the real checkpoint window.
+        await run(() => {
+          const g = world.game
+          g.running = true
+          g.scroll = g.gates.at(-1).x + 401
+          step(0.01)
+        })
+        assert.equal(await run(() => world.game.phase), 'win')
+        assert.equal(await run(() => world.game.levelScore), 28 * 40)
+      }
+      assert.equal(await run(() => world.game.level), 4)
+      assert(await run(() => world.gui.isOpenWindow()))
+    }
+    async function tapText(text) {
+      const [x, y] = await page.evaluate((key) => {
+        const label = tr(key)
+        const target = world.gui.targets.findLast((w) => w.text === label)
+        if (!target) throw Error('Missing ' + key)
+        const [x, y, w, h] = target.box
+        const r = canvas.getBoundingClientRect()
+        const scale = Math.min(r.width / W, r.height / H)
+        return [
+          r.left + r.width / 2 + (x + w / 2 - W / 2) * scale,
+          r.top + r.height / 2 + (y + h / 2 - H / 2) * scale,
+        ]
+      }, text)
+      await page.touchscreen.tap(x, y)
+      await advance()
+    }
+    for (const [name, coins] of [
+      ['memory', 2],
+      ['match3', 4],
+      ['flappycat', 5],
+    ]) {
+      const before = await run(() => state.balance[0])
+      await unlockCheckpoint(name)
+      assert.equal(await run(() => state.balance[0]), before)
+      if (name === 'flappycat') await tap(68, true)
+      else await tapText('descr_quit')
+      await tap(68, true)
+      await tapText('descr_quit')
+      assert.deepEqual(
+        await run(() => [
+          world.name,
+          state.balance[0],
+          JSON.parse(localStorage.getItem(KEY)).balance[0],
+        ]),
+        ['home', before + coins, before + coins],
+      )
+    }
+    console.log('Unicorn tables match. Lua payout windows persisted 2, 4 and 5 coins.')
     const progress = await run(() => {
       save()
       return [state.name, state.color, state.female, state.balance[0], state.tutorial]
