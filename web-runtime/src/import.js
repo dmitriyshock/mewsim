@@ -142,6 +142,31 @@ function parseMap(data) {
   }))
   return { ...attrs(root), layers, objects }
 }
+// Only MOVZ W and STR W from the two verified constructors are data here.
+// The dynamic Match3 record at index 15 is calculated in the game.
+function readLevelTable(code, start, end, baseRegister, offset, width, count) {
+  const registers = new Array(32)
+  registers[31] = 0
+  const values = new Array(count * width)
+  for (let address = start; address < end; address += 4) {
+    const word = code.getUint32(address, true)
+    const register = word & 31
+    if (word >>> 21 === 0x52800000 >>> 21) {
+      registers[register] = (word >>> 5) & 0xffff
+    } else if (word >>> 22 === 0xb9000000 >>> 22 && ((word >>> 5) & 31) === baseRegister) {
+      const index = ((word >>> 10) & 0xfff) - offset / 4 - width
+      if (index >= 0 && index < values.length) values[index] = registers[register]
+    }
+  }
+  check(!values.includes(undefined), 'Неполная таблица уровней')
+  return Array.from({ length: count }, (_, index) => values.slice(index * width, (index + 1) * width))
+}
+function readLevels(code) {
+  return {
+    memory: readLevelTable(code, 0xbd008, 0xbd284, 22, 0x60, 5, 25),
+    match3: readLevelTable(code, 0xb42f0, 0xb44d0, 19, 0xd8, 4, 14),
+  }
+}
 async function readAPK(bytes, progress) {
   await progress('Проверка версии APK…')
   if ((await sha(bytes)) !== APK_HASH) throw wrongAPK()
@@ -157,6 +182,7 @@ async function readAPK(bytes, progress) {
   await progress('Распаковка Lua и прайса…')
   const scripts = unpackLua(get('scripts/scripts.dnp'))
   const code = new DataView(LZMA.decompress(get('mewsim_dp_free_rel_aarch64.s3e')).buffer)
+  const levels = readLevels(code)
   const catalog = unpackTable(code, get('temp/tmp7.dat'))
   const config = unpackTable(code, get('temp/tmp3.dat'), true)
   const goods = Object.fromEntries(
@@ -193,5 +219,5 @@ async function readAPK(bytes, progress) {
       if (k.startsWith('sounds/')) sounds[k] = URL.createObjectURL(new Blob([files[file]]))
     }),
   )
-  return { images, atlases, maps, sounds, scripts, catalog, goods, texts, config }
+  return { images, atlases, maps, sounds, scripts, catalog, goods, texts, config, levels }
 }

@@ -1,6 +1,6 @@
 'use strict'
 // The APK has GUI scripts, but no Lua board/physics implementation.
-// Explicitly labelled provisional playfields, separate from the Lua HUD.
+// Level tables come from S3E. See README for the remaining approximations.
 const shuffle = (a) => {
   for (let i = a.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
@@ -37,7 +37,21 @@ function legal(a) {
       if (count) return [i, i + d]
     }
 }
-const gem = () => Math.floor(Math.random() * 6)
+const activationBits = { match3: 6, memory: 12, flappycat: 13 }
+function activateGame(name) {
+  if (!Object.hasOwn(activationBits, name)) return false
+  const flag = 1 << activationBits[name]
+  if (state.property & flag) return true
+  if (!purchase(name)) return false
+  state.property |= flag
+  save()
+  return true
+}
+function matchLevel(level) {
+  return (
+    data.levels.match3[level - 1] || [Math.min(64, 20 + level), Math.max(2, 20 - level) * 60, 8, 500]
+  )
+}
 class Mini {
   constructor(name) {
     this.name = name
@@ -59,29 +73,40 @@ class Mini {
     return this.score
   }
   GetCoinsWin() {
-    return Math.floor(this.won / 4) * Number(data.config[this.name + '_not_active_take_money'])
+    // The Lua activation window quotes the full amount before the user decides.
+    if (this.memory) return this.level
+    if (this.flight) return this.flightCoins
+    return Math.round((this.score * this.timeBank) / 100000)
   }
   GetWinCoins() {
     return this.GetCoinsWin()
   }
   TakeMoney() {
-    if (this.paid) return
-    state.balance[0] += this.GetCoinsWin()
+    if (this.paid || !this.won) return
+    const enabled = state.property & (1 << activationBits[this.name])
+    const rate = +data.config[this.name + '_not_active_take_money']
+    const amount = enabled ? this.GetCoinsWin() : Math.floor((this.level * rate) / 4)
+    if (!Number.isSafeInteger(amount) || amount < 0) return
+    state.balance[0] += amount
     this.paid = true
     save()
   }
   ReStart() {
-    this.won = this.score = 0
+    this.won = this.score = this.timeBank = this.flightCoins = 0
     this.level = 1
     this.paid = false
     this.ReStartLevel()
   }
   NextLevel() {
     this.level++
+    if (this.memory && this.level > data.levels.memory.length) {
+      this.TakeMoney()
+      sceneRequest = 'home'
+      return
+    }
     this.ReStartLevel()
   }
   ReStartLevel() {
-    this.left = 60
     this.elapsed = 0
     this.hint = 0
     this.phase = 'playing'
@@ -90,24 +115,38 @@ class Mini {
     this.hideAt = 0
     this.running = false
     if (this.memory) {
-      const pairs = Math.min(12, 4 + 2 * (this.level - 1))
-      this.cols = pairs <= 8 ? 4 : 5 + (pairs === 12 ? 1 : 0)
-      this.tiles = shuffle(Array.from({ length: 2 * pairs }, (_, i) => 1 + (i >> 1)))
-      this.size = 155
+      const [cols, rows, faces, limit, steps] = data.levels.memory[this.level - 1]
+      this.cols = cols
+      this.steps = !!steps
+      this.left = this.limit = limit
+      const bonuses = Math.floor(this.level / 10)
+      const pairs = Array.from({ length: (cols * rows) / 2 - bonuses }, (_, i) => i % faces)
+      for (let i = 0; i < bonuses; i++) pairs.push(this.steps ? 21 : 20)
+      this.tiles = shuffle(pairs.concat(pairs))
+      this.size = 126 * 1.1
     } else if (this.flight) {
+      this.levelScore = 0
       this.y = H / 2
       this.v = 0
       this.scroll = 0
-      this.gates = Array.from({ length: 3 + this.level }, (_, i) => ({
+      this.passed = 0
+      this.gates = Array.from({ length: 10 + 6 * (this.level - 1) }, (_, i) => ({
         x: W * 0.72 + 560 * i,
         y: 300 + Math.random() * 360,
       }))
     } else {
+      const [gold, seconds, colors, points] = matchLevel(this.level)
       this.cols = 8
       this.size = 106
-      this.gold = new Set(shuffle([...Array(64).keys()]).slice(0, Math.min(64, 6 + 2 * this.level)))
+      this.left = this.limit = seconds
+      this.colors = colors
+      this.goldPoints = points
+      this.gold = new Set(shuffle([...Array(64).keys()]).slice(0, gold))
       this.newGems()
     }
+  }
+  gem() {
+    return Math.floor(Math.random() * this.colors)
   }
   newGems() {
     do {
@@ -115,7 +154,7 @@ class Mini {
       for (let i = 0; i < 64; i++) {
         let g
         do {
-          g = gem()
+          g = this.gem()
         } while (
           (i % 8 >= 2 && g === t[i - 1] && g === t[i - 2]) ||
           (i >= 16 && g === t[i - 8] && g === t[i - 16])
@@ -129,16 +168,27 @@ class Mini {
       return note('Недостаточно средств для подсказки')
     this.hint = this.elapsed + 1.5
     if (!this.memory) this.suggestion = legal(this.tiles)
+    else {
+      const i = this.first < 0 ? this.tiles.findIndex((v) => v != null) : this.first
+      this.suggestion = [i, this.tiles.findIndex((v, k) => k !== i && v === this.tiles[i])]
+    }
   }
   BuyTime() {
-    if (purchase('buy_time_mg_match3')) this.left += 10
-    else note('Недостаточно средств')
+    if (!purchase('buy_time_mg_match3')) return note('Недостаточно средств')
+    const before = this.left
+    this.left = Math.min(this.limit + 0.1, before + 20.1)
+    const added = Math.trunc(this.left - before)
+    call('AddMatch3Time', world.global('AddMatch3Time'), '+' + added)
   }
   end(win) {
     if (this.phase !== 'playing') return
     this.phase = win ? 'win' : 'loss'
     if (win) {
       this.won = this.level
+      if (this.flight) {
+        this.score += this.levelScore
+        this.flightCoins += Math.floor(this.levelScore / 50) + 1
+      } else if (!this.memory) this.timeBank += this.left
       state.levels[this.name] = Math.max(this.level, state.levels[this.name] || 0)
     }
     if (this.flight && !win) {
@@ -166,7 +216,7 @@ class Mini {
     if (this.phase !== 'playing' || this.hideAt) return
     if (this.flight) {
       this.running = true
-      this.v = -460
+      this.v = -450
       play('sounds/tap.wav')
       return
     }
@@ -181,6 +231,7 @@ class Mini {
       play('sounds/misc_paper4.wav')
       if (j < 0) this.first = i
       else {
+        if (this.steps) this.left = Math.max(0, this.left - 1)
         this.second = i
         this.hideAt = this.elapsed + 0.65
       }
@@ -194,9 +245,10 @@ class Mini {
         return
       }
       play('sounds/bj_change.wav')
+      let cascade = 1
       while (found.size) {
-        this.score += found.size
-        for (const k of found) this.gold.delete(k)
+        for (const k of found) this.score += this.gold.delete(k) ? this.goldPoints : found.size * cascade
+        cascade++
         for (let c = 0; c < 8; c++) {
           let write = c + 56
           for (let k = c + 56; k >= 0; k -= 8)
@@ -204,7 +256,7 @@ class Mini {
               t[write] = t[k]
               write -= 8
             }
-          for (; write >= 0; write -= 8) t[write] = gem()
+          for (; write >= 0; write -= 8) t[write] = this.gem()
         }
         found = matches(t)
       }
@@ -217,6 +269,10 @@ class Mini {
     else if (this.phase === 'win') this.NextLevel()
     else if (this.phase === 'loss') this.ReStart()
     this.elapsed += dt
+    if (this.memory) {
+      world.gui.getGuiByNameID('icon_time')?.setVisible(!this.steps)
+      world.gui.getGuiByNameID('icon_steps')?.setVisible(this.steps)
+    }
     const bg = ctx.createLinearGradient(0, 0, 0, H)
     bg.addColorStop(0, this.memory ? '#ffd989' : '#75cfea')
     bg.addColorStop(1, this.memory ? '#dc8967' : '#dcf3cf')
@@ -224,18 +280,21 @@ class Mini {
     ctx.fillRect(0, 0, W, H)
     if (this.flight) this.fly(dt)
     else {
-      this.left = Math.max(0, this.left - dt)
+      if (!this.steps) this.left = Math.max(0, this.left - dt)
       if (this.hideAt && this.elapsed >= this.hideAt) {
         const t = this.tiles
         if (t[this.first] === t[this.second]) {
-          this.score++
+          const face = t[this.first]
+          if (face === 20) this.left += 8
+          if (face === 21) this.left += 4
+          this.score += 10
           t[this.first] = t[this.second] = null
         }
         this.first = this.second = -1
         this.hideAt = 0
         if (t.every((v) => v === null)) this.end(true)
       }
-      if (!this.left) this.end(false)
+      if (!this.left && !this.hideAt && this.phase === 'playing') this.end(false)
       this.x0 = (W - this.cols * this.size) / 2
       this.y0 = (H - Math.ceil(this.tiles.length / this.cols) * this.size) / 2
       this.tiles.forEach((v, i) => {
@@ -243,7 +302,10 @@ class Mini {
         const x = this.x0 + ((i % this.cols) + 0.5) * this.size,
           y = this.y0 + (Math.floor(i / this.cols) + 0.5) * this.size
         if (this.memory) {
-          const show = this.hint > this.elapsed || i === this.first || i === this.second
+          const show =
+            (this.hint > this.elapsed && this.suggestion?.includes(i)) ||
+            i === this.first ||
+            i === this.second
           centerSprite(
             cookiePath,
             animated(cookiePath, (show ? 'card_open_' : 'card_close_') + v, 0),
@@ -261,25 +323,32 @@ class Mini {
         }
       })
     }
-    for (const k of ['match3_scores', 'ID_SCORES']) this.label(k, this.score)
+    for (const k of ['match3_scores', 'ID_SCORES'])
+      this.label(k, this.flight ? this.levelScore : this.score)
     for (const k of ['level', 'ID_LEVEL']) this.label(k, this.level)
-    for (const k of ['add_balance', 'ID_ADD_BALANCE']) this.label(k, this.GetCoinsWin())
-    const sec = Math.max(0, Math.ceil(this.flight ? this.elapsed : this.left))
+    for (const k of ['add_balance', 'ID_ADD_BALANCE'])
+      this.label(k, this.memory ? this.level - 1 : this.GetCoinsWin())
+    const sec = Math.max(0, Math.ceil(this.flight ? this.gates.length - this.passed : this.left))
     this.label(
       this.flight ? 'ID_TIME' : this.memory ? 'textbox' : 'match3_time',
-      Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'),
+      this.flight || this.steps
+        ? String(sec)
+        : Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'),
     )
     world.gui
       .getGuiByNameID(this.flight ? 'ID_PROGRESS_TIME' : 'progress_time')
-      ?.setPercent(this.flight ? this.scroll / (this.gates.at(-1).x + 200) : this.left / 60)
-    caption('Экспериментальные правила', W / 2 - 340, 6, 680, 44, 25)
+      ?.setPercent(
+        this.flight ? 1 - this.passed / this.gates.length : Math.min(1, this.left / this.limit),
+      )
+    caption('Часть механик экспериментальная', W / 2 - 340, 6, 680, 44, 25)
   }
   fly(dt) {
-    const x = W * 0.3
-    if (this.running && dt) {
+    const x = W * 0.25
+    const flying = this.running && dt > 0 && this.phase === 'playing'
+    if (flying) {
       this.v += 1200 * dt
       this.y += this.v * dt
-      this.scroll += 300 * dt
+      this.scroll += (200 + 3 * this.level) * dt
       if (this.y < 45 || this.y > H - 125) this.end(false)
     }
     for (let i = 0; i < 5; i++) {
@@ -296,9 +365,11 @@ class Mini {
       const u = g.x - this.scroll
       centerSprite(heliPath, 11, u, g.y + 535)
       centerSprite(heliPath, 12, u, g.y - 535)
+      if (!flying || this.phase !== 'playing') continue
       if (Math.abs(u - x) < 112 && Math.abs(this.y - g.y) > 145) this.end(false)
-      if (u < x - 112 && !g.passed) {
-        this.score++
+      if (this.phase === 'playing' && u < x - 112 && !g.passed) {
+        this.levelScore += 10 * this.level
+        this.passed++
         g.passed = true
       }
     }
@@ -306,7 +377,7 @@ class Mini {
     const finish = this.gates.at(-1).x + 400 - this.scroll
     if (this.level % 4 === 0)
       centerSprite(heliPath, animated(heliPath, 'bag', this.elapsed), finish, H / 2)
-    if (finish <= x) this.end(true)
+    if (flying && finish <= x && this.passed === this.gates.length) this.end(true)
     if (!this.running) caption('Коснитесь экрана для взлёта', W / 2 - 450, H * 0.7, 900, 90)
   }
 }

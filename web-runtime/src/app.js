@@ -185,6 +185,7 @@ const bridge = {
   getPurse: () => purse,
   getSoundEngine: () => sound,
   BuyObject: purchase,
+  ActivationMiniGame: activateGame,
   getMaskPress: () => world.mask || 0,
   setMaskPress: (m) => (world.mask = m),
   setCatColor: (c) => (state.color = c),
