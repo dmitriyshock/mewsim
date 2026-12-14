@@ -89,6 +89,63 @@ function matchBoard([target, , colors], random, existingGold) {
     for (const i of reroll) tiles[i] = random(colors)
   }
 }
+// Screen coordinates are the pivots in the APK atlas, not bounding-box centers.
+function flightLayout(width, height, level, seed) {
+  const f = Math.fround
+  const pilot = frame(heliPath, 13)
+  const ground = frame(heliPath, 1)
+  const top = frame(heliPath, 12)
+  const gap = pilot.h * 3
+  const spacing = f(pilot.w * 3 - level * f(pilot.w * f(0.01)))
+  const speed = 200 + level * 3
+  const low = f(height * f(0.24))
+  const high = f(height * f(0.68))
+  const band = f(f(high - low) * 0.125)
+  const sample = (a, b) => {
+    seed = (Math.imul(seed, 0x343fd) + 0x269ec3) >>> 0
+    return f(a + f(b - a) * f((seed >>> 16) * f(1 / 65535)))
+  }
+  let x = width
+  const gates = Array.from({ length: 10 + 6 * (level - 1) }, (_, i) => {
+    const center =
+      level % 4 || !i
+        ? sample(low, high)
+        : i % 2
+          ? sample(f(high - band), high)
+          : sample(low, f(low + band))
+    const gate = { x, top: f(f(center - gap / 2) - top.h), bottom: f(center + gap / 2) }
+    x = f(x + spacing)
+    return gate
+  })
+  return {
+    gates,
+    gap,
+    spacing,
+    speed,
+    ceiling: -pilot.y,
+    floor: f(height - pilot.y - pilot.h - ground.h),
+  }
+}
+function flightStep(gate, x, y, dt, speed, pilot) {
+  const f = Math.fround
+  const left = f(x + pilot.x),
+    right = f(left + pilot.w)
+  const top = f(y + pilot.y),
+    bottom = f(top + pilot.h)
+  const previous = gate.x
+  gate.x = f(previous - f(dt) * speed)
+  let hit = false,
+    pass = false
+  for (const id of [12, 11]) {
+    const rock = frame(heliPath, id)
+    const u = f(gate.x + rock.x)
+    const v = f((id === 12 ? gate.top : gate.bottom) + rock.y)
+    const edge = f(u + rock.w)
+    if (left < edge && right > u && top < f(v + rock.h) && bottom > v) hit = true
+    if (left < f(f(previous + rock.x) + rock.w) && left > edge) pass = true
+  }
+  return { hit, pass }
+}
 class Mini {
   constructor(name) {
     this.name = name
@@ -169,10 +226,7 @@ class Mini {
       this.v = 0
       this.scroll = 0
       this.passed = 0
-      this.gates = Array.from({ length: 10 + 6 * (this.level - 1) }, (_, i) => ({
-        x: W * 0.72 + 560 * i,
-        y: 300 + Math.random() * 360,
-      }))
+      Object.assign(this, flightLayout(W, H, this.level, Math.floor(Math.random() * 0x100000000)))
     } else {
       const [, seconds, colors, points] = matchLevel(this.level)
       this.cols = 8
@@ -381,13 +435,34 @@ class Mini {
   fly(dt) {
     const x = W * 0.25
     const flying = this.running && dt > 0 && this.phase === 'playing'
+    const helicopter = animated(heliPath, 'helicopter_flight', this.elapsed)
+    const pilot = frame(heliPath, helicopter)
     if (flying) {
+      // Obstacles move and test the current pilot frame before flight integration.
+      for (const g of this.gates) {
+        if (g.passed) {
+          g.x = Math.fround(g.x - this.speed * Math.fround(dt))
+          continue
+        }
+        const event = flightStep(g, x, this.y, dt, this.speed, pilot)
+        if (event.hit) {
+          this.end(false)
+          break
+        }
+        if (event.pass) {
+          this.levelScore += 10 * this.level
+          this.passed++
+          g.passed = true
+        }
+      }
+    }
+    if (flying && this.phase === 'playing') {
       // At unit scale the native flight update adds 40 once per tick.
       // Only integration of the resulting velocity uses elapsed seconds.
       this.v = Math.fround(this.v + 40)
       this.y = Math.fround(this.y + Math.fround(dt) * this.v)
-      this.scroll += (200 + 3 * this.level) * dt
-      if (this.y < 45 || this.y > H - 125) this.end(false)
+      this.scroll += this.speed * dt
+      if (this.y < this.ceiling || this.y > this.floor) this.end(false)
     }
     for (let i = 0; i < 5; i++) {
       centerSprite(
@@ -398,21 +473,15 @@ class Mini {
       )
       centerSprite(heliPath, 3 + (i % 6), (i * 480 - this.scroll * 0.5 + 12000) % 2400, H - 190)
     }
-    for (let i = 0; i < 5; i++) centerSprite(heliPath, 1, 384 + i * 768 - (this.scroll % 768), H - 48)
+    const ground = frame(heliPath, 1)
+    for (let u = -(this.scroll % ground.w); u < W; u += ground.w) sprite(heliPath, 1, u, H - ground.h)
     for (const g of this.gates) {
-      const u = g.x - this.scroll
-      centerSprite(heliPath, 11, u, g.y + 535)
-      centerSprite(heliPath, 12, u, g.y - 535)
-      if (!flying || this.phase !== 'playing') continue
-      if (Math.abs(u - x) < 112 && Math.abs(this.y - g.y) > 145) this.end(false)
-      if (this.phase === 'playing' && u < x - 112 && !g.passed) {
-        this.levelScore += 10 * this.level
-        this.passed++
-        g.passed = true
-      }
+      if (g.x > W || g.x + frame(heliPath, 12).w < 0) continue
+      sprite(heliPath, 12, g.x, g.top)
+      sprite(heliPath, 11, g.x, g.bottom)
     }
-    centerSprite(heliPath, animated(heliPath, 'helicopter_flight', this.elapsed), x, this.y, 0.75)
-    const finish = this.gates.at(-1).x + 400 - this.scroll
+    sprite(heliPath, helicopter, x, this.y)
+    const finish = this.gates.at(-1).x + 400
     if (this.level % 4 === 0)
       centerSprite(heliPath, animated(heliPath, 'bag', this.elapsed), finish, H / 2)
     if (flying && finish <= x && this.passed === this.gates.length) this.end(true)

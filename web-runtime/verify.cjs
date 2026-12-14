@@ -293,6 +293,48 @@ const puppeteer = require('puppeteer-core')
       '7426d0e68e21db57369840a9afe0436fbe846754790789e2d4752cf74c03d911',
     )
     console.log('160 Match3 boards including all gold tiles match ARM')
+    assert.deepEqual(
+      await run(async () => {
+        const bits = (v) => new Uint32Array(new Float32Array([v]).buffer)[0]
+        const layouts = []
+        for (const width of [1707, 1920, 2240])
+          for (const level of [1, 2, 4, 5, 8, 12, 25])
+            for (const seed of [0, 1, 0xdeadbeef]) {
+              const { gap, spacing, speed, gates, ceiling, floor } = flightLayout(
+                width,
+                960,
+                level,
+                seed,
+              )
+              if (ceiling !== 76 || floor !== 803) throw Error('Unexpected flight bounds')
+              layouts.push(
+                [
+                  gap,
+                  spacing,
+                  speed,
+                  ...gates.slice(0, 4).flatMap((g) => [g.x, g.top, g.x, g.bottom]),
+                ].map(bits),
+              )
+            }
+        const checks = []
+        for (const x of [426.5, 480, 560])
+          for (const center of [240, 480, 630])
+            for (const dx of [-224, -223, -222.75, -220, -218, -215, -200, 0, 103, 104, 105, 109, 120])
+              for (const dy of [-201, -125.25, -125, -124.75, 0, 142.75, 143, 143.25, 201])
+                for (const dt of [0, 0.025, 0.04]) {
+                  const gate = { x: x + dx, top: center - 201 - 690, bottom: center + 201 }
+                  const { hit, pass } = flightStep(gate, x, center + dy, dt, 200, frame(heliPath, 13))
+                  checks.push([+hit, +pass, bits(gate.x)])
+                }
+        const hash = (a) => sha(new TextEncoder().encode(JSON.stringify(a)))
+        return [await hash(layouts), await hash(checks)]
+      }),
+      [
+        'f4f0a93817191b5f9101a955e15ace05983a91ff8dbcbaeb6049932c174beb34',
+        'dca20d53958c924f89b27beeb973942f9f434a99f8a6b6d6eae3cb5904169032',
+      ],
+    )
+    console.log('63 gate layouts and 3159 collision / pass cases match ARM')
     const unlockCheckpoint = async (name) => {
       await page.evaluate((game) => {
         go(game)
@@ -342,19 +384,76 @@ const puppeteer = require('puppeteer-core')
         )
         for (let level = 1; level <= 4; level++) {
           if (await run(() => world.gui.getCurrentLayout().name === 'MessageBox')) await tap(68, true)
-          // Make a legal swap on a real board clear the final objective.
-          const move = await run(() => {
-            const game = world.game
-            const [a, b] = legal(game.tiles)
-            swap(game.tiles, a, b)
-            game.gold = new Set([[...matches(game.tiles)][0]])
-            swap(game.tiles, a, b)
-            return [a, b]
-          })
-          await tapTile(move[0])
-          assert.equal(await run(() => world.game.first), move[0], 'first tile at Match3 level ' + level)
-          await tapTile(move[1])
-          await advance(0.05)
+          // Select repeatable streams, leaving every objective on the board.
+          const routes = [
+            [
+              4,
+              [
+                [54, 62],
+                [8, 9],
+                [51, 59],
+                [1, 2],
+                [1, 2],
+                [11, 19],
+                [35, 36],
+              ],
+            ],
+            [
+              0,
+              [
+                [36, 44],
+                [3, 11],
+                [5, 13],
+                [48, 49],
+                [32, 33],
+                [45, 53],
+                [20, 21],
+                [55, 63],
+              ],
+            ],
+            [
+              3,
+              [
+                [51, 59],
+                [53, 61],
+                [5, 6],
+                [6, 7],
+                [11, 12],
+                [16, 17],
+              ],
+            ],
+            [
+              32,
+              [
+                [31, 39],
+                [33, 41],
+                [53, 61],
+                [53, 61],
+                [26, 34],
+                [26, 34],
+                [54, 55],
+                [33, 34],
+                [15, 23],
+                [14, 22],
+              ],
+            ],
+          ]
+          const [seed, moves] = routes[level - 1]
+          assert(
+            await page.evaluate((seed) => {
+              const g = world.game
+              g.random = matchRandom(seed)
+              g.ReStartLevel()
+              step(0.01)
+              return g.gold.size === matchLevel(g.level)[0]
+            }, seed),
+          )
+          for (const [a, b] of moves) {
+            await tapTile(a)
+            assert.equal(await run(() => world.game.first), a, 'Match3 first tap at level ' + level)
+            await tapTile(b)
+            await advance(0.05)
+          }
           assert.deepEqual(
             await run(() => [world.game.phase, world.game.gold.size]),
             ['win', 0],
@@ -365,6 +464,51 @@ const puppeteer = require('puppeteer-core')
             await tap(68, true)
         }
       } else {
+        // A real hit at a mountain opens the APK's restart UI.
+        await run(() => {
+          const g = world.game
+          Object.assign(g, flightLayout(W, H, 1, 0))
+          g.gates[0].x = W / 4
+          g.y = g.gates[0].bottom + 20
+          step(0.01)
+        })
+        await page.touchscreen.tap(480, 270)
+        await advance(0.03)
+        assert.deepEqual(await run(() => [world.game.phase, world.gui.getCurrentLayout().name]), [
+          'loss',
+          'FlappyCatGameOver',
+        ])
+        await tapText('descr_yes')
+        assert.deepEqual(await run(() => [world.game.level, world.game.phase, world.game.running]), [
+          1,
+          'playing',
+          false,
+        ])
+        // Fly the entire first level with touch inputs at 30 simulated ticks/s.
+        await run(() => Object.assign(world.game, flightLayout(W, H, 1, 0)) && true)
+        let taps = 0
+        for (; taps < 100; taps++) {
+          await page.touchscreen.tap(480, 270)
+          const result = await run(() => {
+            const g = world.game
+            if (!g.running || g.v !== -450) throw Error('Flight tap ignored')
+            for (let i = 0; i < 90; i++) {
+              step(1 / 30)
+              if (g.level !== 1 || g.phase !== 'playing')
+                return [g.level, g.phase, g.score, g.GetWinCoins(), g.passed, g.y]
+              const next = g.gates[g.passed] || g.gates.at(-1)
+              const dy = g.y - (next.bottom - g.gap / 2)
+              if ((g.v > 0 && dy > 45) || (g.v > -420 && dy > 125 && next.x < W / 4 + 350)) return null
+            }
+            throw Error('No next flight input')
+          })
+          if (result) {
+            assert.deepEqual(result.slice(0, 4), [2, 'playing', 100, 2], JSON.stringify(result))
+            break
+          }
+        }
+        assert(taps < 100)
+        console.log('Match3 levels 1–4 cleared, flight hit, restart and 10 passes', taps + 1, 'taps')
         assert.deepEqual(
           await run(() =>
             [1, 2, 3, 4].map((level) => {
@@ -400,7 +544,12 @@ const puppeteer = require('puppeteer-core')
         await run(() => {
           const g = world.game
           g.running = true
-          g.scroll = g.gates.at(-1).x + 401
+          g.passed = g.gates.length
+          g.levelScore = g.passed * 10 * g.level
+          for (const gate of g.gates) {
+            gate.passed = true
+            gate.x = -500
+          }
           step(0.01)
         })
         assert.equal(await run(() => world.game.phase), 'win')
