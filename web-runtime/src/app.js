@@ -75,8 +75,13 @@ function defaults() {
     music: 0.25,
   }
 }
+// Only the first hide event sets the clock. A background timer or a later
+// pagehide must not replace it with a more recent timestamp.
+let away = false
+let catchingUp = false
 function save() {
-  if (!world || !state) return
+  if (!world || !state || away || catchingUp) return
+  state.savedAt = Date.now()
   if (world.map) {
     const scene = {}
     for (const o of world.map.objects) {
@@ -92,6 +97,54 @@ function save() {
   } catch {
     note('Браузер запретил сохранение')
   }
+}
+// The two native RefreshOfflineTime callers use different single-precision
+// time slices. Lua makes decisions at each boundary, including the remainder.
+function* offlineSteps(ms, cold, flags) {
+  if (!Number.isSafeInteger(ms) || ms <= 0 || flags & 512) return
+  const limit = cold ? 300 : 60
+  let left = Math.fround(Math.fround(ms) / 1000)
+  while (left > 0) {
+    yield Math.min(left, limit)
+    const next = Math.fround(left - limit)
+    left = next < left ? next : left - limit
+  }
+}
+async function refreshOffline(cold) {
+  if (!world || catchingUp) return
+  const since = state.savedAt
+  catchingUp = true
+  try {
+    if (world.map && Number.isSafeInteger(since) && since >= state.birth) {
+      const actors = [...world.actors.values()]
+      const handlers = actors.filter((a) => a.api?.get('onUpdateOffLine') || a.events?.onUpdateOffLine)
+      let deadline = performance.now() + 35
+      for (const dt of offlineSteps(Date.now() - since, cold, state.property)) {
+        for (const a of handlers) a.event('onUpdateOffLine', dt)
+        if (performance.now() > deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          deadline = performance.now() + 35
+        }
+      }
+      if (!cold) for (const a of actors) a.event('onResume')
+    }
+  } finally {
+    catchingUp = false
+    last = performance.now()
+    save()
+  }
+}
+function hideGame() {
+  if (!world || away) return
+  save()
+  away = true
+  music?.pause()
+}
+async function showGame() {
+  if (!world || !away || document.hidden) return
+  away = false
+  await refreshOffline(false)
+  if (!away) sound.Resume()
 }
 class CatColor {
   constructor(value) {
@@ -405,7 +458,7 @@ function step(dt) {
   gui.draw()
 }
 function loop(t) {
-  if (!paused && !document.hidden && t - last >= 1000 / 40) {
+  if (!paused && !catchingUp && !away && !document.hidden && t - last >= 1000 / 40) {
     const dt = Math.min(0.125, (t - last) / 1000)
     last = t
     try {
@@ -422,7 +475,7 @@ function coords(e) {
   return [(e.clientX - r.left - r.width / 2) / s + W / 2, (e.clientY - r.top - r.height / 2) / s + H / 2]
 }
 canvas.onpointerdown = (e) => {
-  if (drag || !e.isPrimary || e.button !== 0) return
+  if (catchingUp || away || drag || !e.isPrimary || e.button !== 0) return
   const [x, y] = coords(e)
   if (!inside([0, 0, W, H], x, y)) return
   canvas.setPointerCapture(e.pointerId)
@@ -503,7 +556,7 @@ canvas.onwheel = (e) => {
   if (list) list.offset = clamp((list.offset || 0) + e.deltaY, 0, list.overflow)
 }
 window.onkeydown = (e) => {
-  if (world && e.key === 'Escape') {
+  if (!catchingUp && !away && world && e.key === 'Escape') {
     if (world.gui.isOpenWindow()) {
       const close = world.gui.targets.findLast((w) => w.n === 68 || (w.n === 0 && w.type === 'button'))
       if (close) close.click()
@@ -549,6 +602,8 @@ async function boot(file) {
       Object.assign(state, JSON.parse(localStorage.getItem(KEY)))
     } catch {}
     go(state.scene || 'home')
+    await refreshOffline(true)
+    if (document.hidden) hideGame()
     step(0.001)
     if (remember)
       apkCache('put', file).catch(() =>
@@ -618,12 +673,9 @@ apkCache('get')
   .catch(() => {
     $('#cache').hidden = true
   })
-window.onpagehide = save
-document.onvisibilitychange = () => {
-  save()
-  if (document.hidden) music?.pause()
-  else sound.Resume()
-}
+window.onpagehide = hideGame
+window.onpageshow = showGame
+document.onvisibilitychange = () => (document.hidden ? hideGame() : showGame())
 $('#choose').onclick = () => $('#pick').click()
 $('#pick').onchange = (e) => {
   const [file] = e.target.files

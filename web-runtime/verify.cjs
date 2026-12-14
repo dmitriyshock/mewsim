@@ -389,6 +389,90 @@ const puppeteer = require('puppeteer-core')
       )
     }
     console.log('Unicorn tables match. Lua payout windows persisted 2, 4 and 5 coins.')
+    // Keep the APK shop handler, bowl, actor callbacks and persistence real.
+    // Control the clock and starting needs so a single drink crosses the threshold.
+    await run(() => {
+      call('shop', world.global('StartShopDrink'), 'bowl_water')
+      step(0.1)
+      if (world.global('GUI').get('shop').getCurrentGood().getName() !== 'bowl_water')
+        throw Error('water not selected')
+    })
+    await tap(37, true)
+    const setup = await run(() => {
+      const cat = actor('cat')
+      for (const [key, value] of Object.entries({
+        hunger: 0.1,
+        thirst: 0.749,
+        sleep: 0.1,
+        toilet: 0.1,
+        health: 1,
+        last_drink_obj: 0,
+      }))
+        cat.setParam(key, value)
+      cat.playAnimation('none', 0)
+      actor('bowl').setStrParam('last_drink_obj', 'none')
+      const now = Date.now()
+      Date.now = () => now
+      window.dispatchEvent(new Event('pagehide'))
+      Date.now = () => now + 60000
+      document.dispatchEvent(new Event('visibilitychange'))
+      const saved = JSON.parse(localStorage.getItem(KEY))
+      return [
+        saved.savedAt,
+        saved.cat.thirst,
+        saved.scenes.home.bowl_water.visible,
+        saved.scenes.home.bowl_water.values.amount,
+        saved.scenes.home.bowl.values.bowl_right,
+        [...offlineSteps(605250, true, 0)],
+        [...offlineSteps(605250, false, 0)],
+        [...offlineSteps(125000, true, 512)],
+        [...offlineSteps(-1, false, 0)],
+        faults,
+      ]
+    })
+    assert.deepEqual(setup.slice(1), [
+      0.749694,
+      true,
+      1,
+      1,
+      [300, 300, 5.25],
+      [...Array(10).fill(60), 5.25],
+      [],
+      [],
+      [],
+    ])
+    await run(() => {
+      window.dispatchEvent(new Event('pagehide'))
+      const savedAt = state.savedAt
+      Date.now = () => savedAt + 30000
+      save()
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    assert.equal(await run(() => JSON.parse(localStorage.getItem(KEY)).savedAt), setup[0])
+    const clock = await page.evaluateOnNewDocument((t) => {
+      Date.now = () => t
+    }, setup[0] + 65000)
+    await viewport(1080)
+    await start()
+    const drank = await run(() => {
+      const saved = JSON.parse(localStorage.getItem(KEY))
+      const scene = saved.scenes.home
+      return [
+        saved.cat.thirst,
+        saved.cat.hunger,
+        saved.cat.last_drink_obj,
+        scene.bowl.values.last_drink_obj,
+        scene.bowl_water.visible,
+        scene.bowl_water.values.amount,
+        scene.bowl.values.bowl_right,
+        faults,
+      ]
+    })
+    console.log('Offline water after 60 s resume and 65 s reload', drank)
+    assert(Math.abs(drank[0] - (0.749 + (125 * 0.000694) / 60 - 0.05)) < 1e-10)
+    assert(Math.abs(drank[1] - (0.1 + (125 * 0.000694) / 60)) < 1e-10)
+    assert.deepEqual(drank.slice(2), [1, 'bowl_water', false, 0, 0, []])
+    await page.removeScriptToEvaluateOnNewDocument(clock.identifier)
     const progress = await run(() => {
       save()
       return [state.name, state.color, state.female, state.balance[0], state.tutorial]
@@ -398,6 +482,19 @@ const puppeteer = require('puppeteer-core')
     for (const width of [1080, 1260]) {
       await viewport(width)
       await start()
+      if (width === 1080) {
+        assert.deepEqual(
+          await run(() => [
+            actor('cat').getParam('last_drink_obj'),
+            actor('bowl').getStrParam('last_drink_obj'),
+            actor('bowl_water').visible,
+            actor('bowl_water').getParam('amount'),
+            actor('bowl').getParam('bowl_right'),
+          ]),
+          drank.slice(2, -1),
+        )
+        assert(Math.abs((await run(() => actor('cat').getParam('thirst'))) - drank[0]) < 0.0001)
+      }
       assert.equal(await run(() => !!crypto.subtle), width !== 1080)
       assert.deepEqual(
         await run(() => [state.name, state.color, state.female, state.balance[0], state.tutorial]),
