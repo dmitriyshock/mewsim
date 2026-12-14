@@ -96,3 +96,40 @@ print(f'Level tables: {len(memory)} Memory, {len(match3)} Match3. SHA-256 {diges
 print('Match3 formula verified at levels 15, 16, 17, 18, 19, 20, 44, 45')
 print('FlappyCat: obstacle count and per-pass score checked at levels 1–25')
 print('Payouts for levels 4, 8, 12, 24, 26', payouts)
+
+
+def single(index):
+    return struct.unpack('<f', struct.pack('<I', cpu.reg_read(index)))[0]
+
+
+def offline_steps(milliseconds, cold, flags=0):
+    """Run the timer and loop fragments, stopping before each scene callback."""
+    previous = 1_700_000_000_000
+    cpu.mem_write(obj + 0x78, struct.pack('<Q', previous))
+    cpu.reg_write(reg.UC_ARM64_REG_X2, obj)
+    cpu.reg_write(reg.UC_ARM64_REG_X20, previous + milliseconds)
+    run(0x52838, 0x52850)
+    cpu.reg_write(reg.UC_ARM64_REG_W2, flags)
+    cpu.reg_write(reg.UC_ARM64_REG_W21, int(cold))
+    if flags & 512 or milliseconds <= 0:
+        run(0x52880, 0x52980 if flags & 512 else 0x5299c)
+        return []
+    run(0x52880, 0x528a0)
+    cpu.reg_write(reg.UC_ARM64_REG_X20, obj)
+    for offset in (0x780, 0):
+        cpu.mem_write(obj + offset, struct.pack('<Q', obj))
+    result = []
+    while single(reg.UC_ARM64_REG_S8) > 0:
+        run(0x528b4, 0x528d4)
+        result.append(single(reg.UC_ARM64_REG_S0))
+        run(0x52944, 0x5294c)
+        assert len(result) < 100
+    return result
+
+
+for cold in (False, True):
+    assert offline_steps(-1, cold) == offline_steps(0, cold) == offline_steps(125000, cold, 512) == []
+    assert offline_steps(125000, cold) == ([125] if cold else [60, 60, 5])
+    trace = offline_steps(605250, cold)
+    assert trace == ([300, 300, 5.25] if cold else [60] * 10 + [5.25])
+    print('RefreshOfflineTime', 'load' if cold else 'resume', trace)
