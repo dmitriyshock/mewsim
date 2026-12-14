@@ -1,0 +1,23 @@
+<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; media-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>MewSim · Локальная версия</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#162437;color:#fff5df;font:16px/1.45 system-ui;display:grid;place-items:center;min-height:100dvh}
+main{padding:24px;width:min(100%,490px)}h1{font-size:46px;letter-spacing:-2px;margin:0}small{color:#ffc36d;font-weight:700;letter-spacing:.1em}
+label,button{margin:3px;display:inline-block;background:#ffc36d;border:0;border-radius:15px;padding:13px 22px;color:#312733;font:bold 16px system-ui;cursor:pointer}
+#pick{position:absolute;opacity:0;width:1px}label:focus-within,button:focus-visible{outline:3px solid white}
+#status{color:#b6dfe8;overflow-wrap:anywhere}
+canvas{width:100%;height:100%;position:fixed;inset:0;touch-action:none;user-select:none;object-fit:contain}
+[hidden]{display:none}#note{position:fixed;bottom:5%;background:#172439ed;color:#fff;border-radius:12px;padding:10px 20px;pointer-events:none;max-width:80%}
+</style>
+<main><small>ЛОКАЛЬНЫЙ ПОРТ · В РАЗРАБОТКЕ</small><h1>MewSim</h1>
+<p>Выберите обычный APK версии 1.4.1 для Android 15–16. Игра откроется здесь. Файл останется на устройстве.</p>
+<p id="cache"><input type="checkbox" id="remember"> Запомнить APK в этом браузере</p>
+<label>Выбрать APK<input type=file id="pick" accept=".apk,application/vnd.android.package-archive"></label>
+<button id="again" hidden>Продолжить</button> <button hidden id="forget">Забыть APK</button>
+<p id="status" role="status"></p>
+<p>Сохранение привязано к этому браузеру. Движок восстановлен частично. В мини-играх действуют экспериментальные правила. Сетевые сервисы отключены.</p></main>
+<canvas hidden></canvas><div id="note" hidden></div>
+<!--scripts-->
+</html>

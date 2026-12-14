@@ -1,0 +1,19 @@
+{
+  "name": "mewsim-apk-runtime",
+  "private": true,
+  "scripts": {
+    "build": "node build.cjs",
+    "start": "python3 -m http.server 8141 --bind 127.0.0.1 --directory local",
+    "test": "node verify.cjs"
+  },
+  "dependencies": {
+    "fengari-web": "0.1.4",
+    "fflate": "0.8.2",
+    "lzma": "2.3.2"
+  },
+  "devDependencies": {
+    "@sparticuz/chromium": "158.0.1",
+    "prettier": "3.5.3",
+    "puppeteer-core": "26.1.0"
+  }
+}

@@ -1,0 +1,287 @@
+const assert = require('node:assert/strict')
+const fs = require('node:fs'),
+  path = require('node:path')
+const { pathToFileURL } = require('node:url')
+const puppeteer = require('puppeteer-core')
+;(async () => {
+  const android = path.resolve(process.argv[2] || '../release/MewSim-1.4.1-Android15-16.apk')
+  const chrome = process.env.CHROME ? null : require('@sparticuz/chromium').default
+  const browser = await puppeteer.launch({
+    executablePath: chrome ? await chrome.executablePath() : process.env.CHROME,
+    args: chrome ? chrome.args : [],
+  })
+  const errors = []
+  try {
+    const page = await browser.newPage()
+    const run = async (fn) => page.evaluate(fn)
+    const pathHTML = pathToFileURL(path.resolve(process.env.ENTRY || 'local/index.html')).href
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('request', (r) => {
+      if (/^https?:/.test(r.url())) errors.push(r.url())
+    })
+    page.on('console', (e) => {
+      if (e.type() === 'error') console.error(e.text().slice(0, 290))
+    })
+    const shot = async (name) => {
+      if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, name + '.png') })
+    }
+    const viewport = (width) => page.setViewport({ width, height: 540, hasTouch: true })
+    async function start() {
+      await page.goto(pathHTML)
+      if (await run(() => innerWidth === 1260)) {
+        await page.waitForSelector('#again', { visible: true, timeout: 8000 })
+        await page.click('#again')
+      } else {
+        if (await run(() => innerWidth === 960)) await page.click('#remember')
+        await (await page.$('#pick')).uploadFile(android)
+      }
+      await page.waitForFunction(
+        () => /^(OK|Ошибка)/.test(document.querySelector('#status').textContent),
+        { timeout: 90000 },
+      )
+      assert.equal(await run(() => document.querySelector('#status').textContent), 'OK')
+      await run(() => {
+        paused = true
+        step(0.6)
+      })
+    }
+    const advance = async (seconds = 0.6) =>
+      page.evaluate((s) => {
+        while (s > 0) {
+          step(Math.min(0.2, s))
+          s -= 0.2
+        }
+      }, seconds)
+    const untilMessage = async () =>
+      run(() => {
+        for (let i = 0; i < 160 && !world.gui.isOpenWindow(); i++) step(0.25)
+        return world.gui.getCurrentLayout().name
+      })
+    async function point(id) {
+      return page.evaluate((id) => {
+        const a = typeof id === 'string' ? actor(id) : null
+        let box = a?.hit ?? world.gui.targets.findLast((w) => w.n === id)?.box
+        if (!box)
+          throw Error(
+            'Missing ' +
+              id +
+              ' on ' +
+              world.name +
+              ' at ' +
+              state.tutorial +
+              ' / ' +
+              world.gui.targets.map((w) => w.n),
+          )
+        let [x, y, w, h] = box
+        x += w / 2
+        y += h / 2
+        if (a) {
+          x = ((x - world.left) * H) / world.bg.height
+          y = (y * H) / world.bg.height
+        }
+        const s = Math.min(innerWidth / W, innerHeight / H)
+        return [innerWidth / 2 + (x - W / 2) * s, innerHeight / 2 + (y - H / 2) * s]
+      }, id)
+    }
+    async function tap(n, touch = false) {
+      const [x, y] = await point(n)
+      assert(x >= 0 && x <= (await run(() => innerWidth)) && y >= 0 && y <= 540, 'outside: ' + [n, x, y])
+      if (touch) await page.touchscreen.tap(x, y)
+      else await page.mouse.click(x, y)
+      await advance(0.8)
+    }
+    await viewport(960)
+    await start()
+    assert.deepEqual(
+      await run(() => [
+        Object.keys(data.scripts).length,
+        Object.keys(data.catalog).length,
+        Object.keys(data.atlases).length,
+        +data.config.open_garden,
+        +data.catalog.bowl_milk.price,
+      ]),
+      [109, 158, 151, 5, 39],
+    )
+    await run(() => {
+      for (const [n, v] of Object.entries(data.scripts)) fengari.load(v, n)
+    })
+    assert.equal(
+      await run(async () => {
+        const bytes = new Uint8Array(653990)
+        let i = 0
+        for (const key of Object.keys(data.scripts).sort()) {
+          bytes.set(data.scripts[key], i)
+          i += data.scripts[key].length
+        }
+        return sha(bytes)
+      }),
+      'ee4ec3c67c333bf60b80005a53aba5c75abb9b472b92c553fbdb148cd49be474',
+    )
+    await shot('welcome')
+    await tap(68, true)
+    await tap(44)
+    await tap(49, true)
+    await shot('profile')
+    await tap(1)
+    await tap(68, true)
+    assert.equal(await untilMessage(), 'MessageBox')
+    await tap(68)
+    await shot('bowl')
+    await tap('bowl', true)
+    await tap(77)
+    await shot('water')
+    await tap(37)
+    await tap(68)
+    assert.equal(await untilMessage(), 'MessageBox')
+    await tap(68)
+    await tap('bowl')
+    await tap(78, true)
+    await tap(68)
+    await shot('food')
+    await tap(37, true)
+    await tap(68)
+    assert.equal(await untilMessage(), 'MessageBox')
+    await tap(68)
+    await shot('fed')
+    assert.deepEqual(
+      await run(() => [
+        state.balance[0],
+        state.tutorial,
+        actor('cat').getParam('thirst') < 0.26,
+        actor('cat').getParam('hunger') < 0.16,
+      ]),
+      [0, 383, true, true],
+    )
+    const stroke = async (id, dx, dy, seconds) => {
+      const [x, y] = await point(id)
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + dx, y + dy, { steps: 4 })
+      await advance(seconds)
+      await page.mouse.up()
+      await advance()
+    }
+    await stroke('cat', 29, 0, 2.5)
+    await tap(68)
+    await tap('phone')
+    await tap(74)
+    await tap(37)
+    await advance(4)
+    await shot('toy')
+    await stroke('clew', 45, -25, 0.3)
+    assert.equal(await untilMessage(), 'MessageBox')
+    for (let i = 0; i < 4; i++) await tap(68)
+    await tap(5, true)
+    await shot('menu')
+    assert.equal(await run(() => state.tutorial), 16383)
+    for (const [button, name] of [
+      [136, 'memory'],
+      [135, 'flappycat'],
+      [134, 'match3'],
+    ]) {
+      await tap(button)
+      await tap(68)
+      assert.equal(await run(() => world.name), name)
+      await shot(name)
+      await page.touchscreen.tap(480, 270)
+      await advance(0.05)
+      await tap(4)
+      await run(() => {
+        world.gui
+          .getCurrentLayout()
+          .children.find((c) => c.text === tr('descr_yes'))
+          .click()
+        step(0.6)
+      })
+      assert.equal(await run(() => world.name), 'home')
+      if (button !== 134) await tap(5)
+    }
+    const progress = await run(() => {
+      save()
+      return [state.name, state.color, state.female, state.balance[0], state.tutorial]
+    })
+    console.log('Tutorial and mini-game round trips', progress)
+    assert.deepEqual(await run(() => faults), [])
+    for (const width of [1080, 1260]) {
+      await viewport(width)
+      await start()
+      assert.deepEqual(
+        await run(() => [state.name, state.color, state.female, state.balance[0], state.tutorial]),
+        progress,
+      )
+      assert(
+        await run(() =>
+          world.gui.targets.every((t) => {
+            const [x, y, w, h] = t.box
+            return x + w / 2 >= 0 && x + w / 2 < W && y + h / 2 >= 0 && y + h / 2 < H
+          }),
+        ),
+      )
+      await shot('home' + width)
+      await tap(5, true)
+      await tap(0)
+      await tap(3)
+      await tap(0)
+      if (width === 1080)
+        await run(() => {
+          for (const key of [
+            'Drink',
+            'Food',
+            'Goodies',
+            'Pharmacy',
+            'Interior',
+            'Toys',
+            'Service',
+            'Repair',
+          ]) {
+            call(key, world.global('StartShop' + key))
+            const shop = world.global('GUI').get('shop')
+            for (const item of shop.items) {
+              shop.selectItem(item.name)
+              call('TestShopItem', world.global('TestShopItem'))
+              if (!item.info || !item.price) throw Error(item.name)
+            }
+            world.gui.delTopLayout()
+          }
+        })
+      await run(() => {
+        call('settings', world.global('WindowSettingsGame'))
+        step(0.6)
+      })
+      await shot('settings')
+      await tap(0)
+      await run(() => {
+        call('achievements', world.global('WindowAchivment'))
+        step(0.6)
+      })
+      await shot('achievements')
+      await run(() => {
+        state.birth = Date.now() - 4 * 86400000
+        go('home')
+        step(0.6)
+      })
+      await tap(2)
+      if (await run(() => world.gui.getCurrentLayout().name === 'MessageBox')) await tap(68)
+      assert.equal(await run(() => world.name), 'garden')
+      await shot('garden')
+      await tap(138)
+      assert.equal(await run(() => world.global('GUI').get('shop').items.length), 12)
+      await tap(0)
+      await tap(4)
+      await run(() => {
+        call('color', world.global('ChooseCatColor'))
+        step(0.2)
+      })
+      await shot('salon')
+      assert.deepEqual(await run(() => faults), [])
+      console.log('Reload and layout', width, 540)
+    }
+    assert.deepEqual(errors, [])
+    console.log('No network requests or unhandled browser errors')
+  } finally {
+    await browser.close()
+  }
+})().catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

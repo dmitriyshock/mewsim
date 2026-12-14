@@ -1,0 +1,6 @@
+local/
+node_modules/
+.tools/
+__pycache__/
+*.apk
+*.zip
